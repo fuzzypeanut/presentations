@@ -100,3 +100,5 @@ Presentations provides the optional `org.fuzzypeanut.presentations.resources` 1.
 - Mail can attach a copy of a deck, directly or through its Files link.
 
 Copies are exported only in the native `.fpslides` format (`application/json`), up to 8 MiB. Standard formats such as PPTX, ODP and PDF are available from the editor's own export, not through the capability. Every request, including each chunk of an export, rechecks the member's current access to the deck, and a copy grants the recipient no access to the original. [Interoperability record](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/evidence/native-interoperability-integration/README.md)
+
+Pull requests use the platform revision in `compat/suite.json`. Weekly and manually dispatched CI test the same application against the newest platform `v*` tag's contracts and deployment fixtures (main until the first tag). The SDK and design system stay pinned. These checks do not authorize a release or change the suite manifest.
