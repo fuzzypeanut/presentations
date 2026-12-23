@@ -1,5 +1,19 @@
 # FuzzyPeanut Presentations
 
+[Application PRDs](prds/README.md)
+
+## Standalone builds
+
+Run from this repository with Docker. The backend uses the Rust SDK and Office provider from the platform revision in `compat/suite.json`. The frontend uses the design system at the same revision. Update the Cargo manifest, lockfile and suite pin together.
+
+```sh
+docker build -f Web.Dockerfile .
+docker build --target test .
+docker build .
+```
+
+The web build checks types, runs unit tests and builds both the standalone editor and the native module. The final web image carries the native distribution under `/dist`. Signed installation and retained-data qualification remain open under PRD 0052.
+
 A browser-based presentation editor for the FuzzyPeanut groupware suite, written
 in Svelte 5, TypeScript and Vite. It edits, presents, imports and exports real
 presentations and runs entirely in the browser. It has no account, server or
@@ -68,21 +82,21 @@ URL options:
 
 The signed library and editor are built with `npm run build:native`. Build
 the backend from the repository root with
-`docker build -f components/presentations/Dockerfile .`. The independent
+`docker build -f Dockerfile .`. The independent
 backend database stores authenticated personal presentations, versioned slide
 parts and embedded assets. Use the existing Registry signing, connected
 workload and activator lifecycle with `package.py`.
 
-See the [qualification evidence](../../docs/verification-presentations.md)
+See the [qualification evidence](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/verification-presentations.md)
 for supported workflows and outstanding interoperability and production work.
 Third-party frontend and font notices are included in
 [THIRD_PARTY_FRONTEND.md](THIRD_PARTY_FRONTEND.md).
 
 ## Files and Mail
 
-Presentations provides the optional `org.fuzzypeanut.presentations.resources` 1.0.0 capability ([contract](../../contracts/capabilities/office-resources.openapi.json)). When Files and Mail are installed after it in the same organization:
+Presentations provides the optional `org.fuzzypeanut.presentations.resources` 1.0.0 capability ([contract](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/contracts/capabilities/office-resources.openapi.json)). When Files and Mail are installed after it in the same organization:
 
 - Files can create a deck from a folder, or link an existing one, and open it here.
 - Mail can attach a copy of a deck, directly or through its Files link.
 
-Copies are exported only in the native `.fpslides` format (`application/json`), up to 8 MiB. Standard formats such as PPTX, ODP and PDF are available from the editor's own export, not through the capability. Every request, including each chunk of an export, rechecks the member's current access to the deck, and a copy grants the recipient no access to the original. [Interoperability record](../../docs/evidence/native-interoperability-integration/README.md)
+Copies are exported only in the native `.fpslides` format (`application/json`), up to 8 MiB. Standard formats such as PPTX, ODP and PDF are available from the editor's own export, not through the capability. Every request, including each chunk of an export, rechecks the member's current access to the deck, and a copy grants the recipient no access to the original. [Interoperability record](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/evidence/native-interoperability-integration/README.md)
