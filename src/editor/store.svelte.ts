@@ -470,6 +470,8 @@ class EditorState {
   private onTheme?: (theme: string) => void;
   private hostedDefaults = defaults();
 
+  get hostedPreferences() { return !!this.preferences; }
+
   configurePreferences(settings?: import('../preferences').Preferences, onTheme?: (theme: string) => void) {
     this.preferences = settings;
     this.onTheme = onTheme;

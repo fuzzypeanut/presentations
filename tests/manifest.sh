@@ -25,7 +25,7 @@ Draft202012Validator(json.loads(Path("/contracts/plugin-manifest.schema.json").r
                     format_checker=Draft202012Validator.FORMAT_CHECKER).validate(manifest)
 assert manifest["id"] == "org.fuzzypeanut.presentations"
 fields = {field["id"]: field for field in manifest["settings"]}
-assert set(fields) == set(['org.fuzzypeanut.presentations.grid', 'org.fuzzypeanut.presentations.snap-grid', 'org.fuzzypeanut.presentations.smart-guides', 'org.fuzzypeanut.presentations.rulers', 'org.fuzzypeanut.presentations.guides', 'org.fuzzypeanut.presentations.notes', 'org.fuzzypeanut.presentations.panel', 'org.fuzzypeanut.presentations.app-theme', 'org.fuzzypeanut.presentations.grid-size', 'org.fuzzypeanut.presentations.notes-height'])
+assert set(fields) == set(['org.fuzzypeanut.presentations.grid', 'org.fuzzypeanut.presentations.snap-grid', 'org.fuzzypeanut.presentations.smart-guides', 'org.fuzzypeanut.presentations.rulers', 'org.fuzzypeanut.presentations.guides', 'org.fuzzypeanut.presentations.notes', 'org.fuzzypeanut.presentations.panel', 'org.fuzzypeanut.presentations.theme', 'org.fuzzypeanut.presentations.grid-size', 'org.fuzzypeanut.presentations.notes-height'])
 for key, row in fields.items():
     expected = ["server", "organization", "personal"] if key.endswith(".page-setup") else ["personal"]
     assert row["levels"] == expected

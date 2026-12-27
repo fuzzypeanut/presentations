@@ -4,7 +4,7 @@ import { Preferences } from '../src/preferences';
 const prefix = 'org.fuzzypeanut.presentations.';
 const defaults = { grid: false, rulers: true, appTheme: 'system' };
 
-function server(values: Record<string, unknown> = {}) {
+function server(values: Record<string, unknown> = {}, refuse = false) {
   const writes: Record<string, unknown>[] = [];
   let revision = 0;
   const request = async (path: string, options?: RequestInit) => {
@@ -12,6 +12,7 @@ function server(values: Record<string, unknown> = {}) {
       return { values: Object.fromEntries(Object.entries(values).map(([key, value]) => [key, { value, source: 'personal' }])) };
     }
     if (options?.body) {
+      if (refuse) throw Object.assign(new Error('refused'), { status: 503 });
       const update = JSON.parse(String(options.body));
       expect(update.revision).toBe(revision++);
       writes.push(update.values);
@@ -19,7 +20,7 @@ function server(values: Record<string, unknown> = {}) {
     }
     return { revision, values: { ...values } };
   };
-  const host = { ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) }, append() {} };
+  const host = { ownerDocument: { createElement: () => ({ setAttribute() {}, remove() {} }) }, prepend() {} };
   const preferences = new Preferences(request as never, 'example', 'one', host as never);
   return { preferences, writes };
 }
@@ -56,5 +57,14 @@ describe('hosted preferences', () => {
     expect(writes).toEqual([{ [prefix + 'rulers']: false }]);
     expect(localStorage.getItem('fp-ui-prefs')).toBeNull();
     expect(preferences.read('appTheme', 'system')).toBe('system');
+  });
+
+  it('uses and keeps a browser choice that the server could not store', async () => {
+    localStorage.setItem('fp-ui-prefs', JSON.stringify({ appTheme: 'dark' }));
+    const { preferences } = server({}, true);
+    await preferences.load();
+    expect(preferences.read('appTheme', 'system')).toBe('dark');
+    expect(localStorage.getItem('fp-ui-prefs')).not.toBeNull();
+    expect(await preferences.save({ ...defaults, grid: true }, defaults)).toBe(false);
   });
 });

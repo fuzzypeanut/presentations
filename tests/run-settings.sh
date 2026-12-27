@@ -50,14 +50,20 @@ docker restart "$project-presentations" >/dev/null
 fixture persisted
 # A successful diagnosis writes one content-free receipt. Denials add none.
 compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
-    psql -X -v ON_ERROR_STOP=1 -d fp_presentations -At' <<'SQL' | grep -Fx '1|1|t'
+    psql -X -v ON_ERROR_STOP=1 -d fp_presentations -At' <<'SQL' | grep -Fx '1|1'
 SELECT count(*), count(*) FILTER (WHERE actor='bffffa2f-48e8-4113-9d7c-d0c24c34b64e'
-    AND subject=actor AND organization='org-first' AND occurred_at IS NOT NULL),
-    has_table_privilege('fp_presentations_r', 'editor_setting_audit', 'INSERT')
-    AND NOT has_table_privilege('fp_presentations_r', 'editor_setting_audit', 'UPDATE, DELETE')
+    AND subject=actor AND organization='org-first' AND occurred_at IS NOT NULL)
 FROM editor_setting_audit WHERE operation='diagnosis';
 SQL
-echo "PASS only the authorized diagnosis recorded its actor, subject, organization and time, in an append-only table"
+echo "PASS only the authorized diagnosis recorded its actor, subject, organization and time"
+compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
+    psql -X -v ON_ERROR_STOP=1 -d fp_presentations -At' <<'SQL' | grep -Fx 'f|f|t'
+SELECT has_table_privilege(runtime, 'editor_setting_audit', 'UPDATE, DELETE, TRUNCATE'),
+       has_table_privilege(runtime, 'editor_setting_receipt', 'UPDATE, DELETE, TRUNCATE'),
+       has_table_privilege(runtime, 'editor_setting_audit', 'INSERT')
+FROM (SELECT rolname AS runtime FROM pg_roles WHERE rolname IN ('fp_presentations_r', 'fp_presentations_runtime')) roles;
+SQL
+echo "PASS the application cannot change its settings receipts or audit rows"
 
 # Validate only the synthetic settings transcript. Keep service keys out of this container.
 docker run --rm -i -v "$tests/manifest-requirements.lock:/requirements.lock:ro" \

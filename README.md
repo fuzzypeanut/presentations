@@ -105,4 +105,4 @@ Pull requests use the platform revision in `compat/suite.json`. Weekly and manua
 
 ## Settings
 
-The hosted editor keeps each member's editor preferences on the server ([PRD 0071](prds/0071-settings.md)). Without a choice, the editor follows the workspace theme. After building the images, `tests/run-settings.sh` checks the settings service against PostgreSQL and Authorization, and `tests/settings-browser.mjs` checks migration and offline use in Chromium. The commands are in `.github/workflows/ci.yml`.
+The hosted editor keeps each member's editor preferences on the server ([PRD 0071](prds/Done/0071-presentations-settings.md)). Without a choice, the editor follows the workspace theme. After building the images, `tests/run-settings.sh` checks the settings service against PostgreSQL and Authorization, and `tests/settings-browser.mjs` checks migration and offline use in Chromium. The commands are in `.github/workflows/ci.yml`.

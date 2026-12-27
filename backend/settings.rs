@@ -16,7 +16,7 @@ fn valid(key: &str, value: &Value) -> bool {
         "guides" => value.is_boolean(),
         "notes" => value.is_boolean(),
         "panel" => value.is_boolean(),
-        "app-theme" => matches!(value.as_str(), Some("system" | "light" | "dark")),
+        "theme" => matches!(value.as_str(), Some("system" | "light" | "dark")),
         "grid-size" => value.as_f64().is_some_and(|n| (1.0..=1000.0).contains(&n)),
         "notes-height" => value.as_f64().is_some_and(|n| (48.0..=8192.0).contains(&n)),
         _ => false,
@@ -33,7 +33,7 @@ fn known(key: &str) -> bool {
             | "guides"
             | "notes"
             | "panel"
-            | "app-theme"
+            | "theme"
             | "grid-size"
             | "notes-height"
     )
@@ -152,7 +152,7 @@ async fn resolve(db: &mut sqlx::PgConnection, org: &str, subject: Uuid) -> Resul
         "guides",
         "notes",
         "panel",
-        "app-theme",
+        "theme",
         "grid-size",
         "notes-height",
     ] {

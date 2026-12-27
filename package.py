@@ -117,7 +117,7 @@ manifest = {
             "type": "boolean"
         },
         {
-            "id": "org.fuzzypeanut.presentations.app-theme",
+            "id": "org.fuzzypeanut.presentations.theme",
             "title": "Editor theme",
             "description": 'Use a light or dark editor, or "system" to follow the workspace theme.',
             "levels": [

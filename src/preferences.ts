@@ -5,7 +5,8 @@ type MapValue = Value | {value: string; locked?: boolean};
 type Snapshot = {revision: number; values: Record<string, MapValue>};
 type Applied = Record<string, {value: Value; source: string; locked?: boolean} | null>;
 const prefix = 'org.fuzzypeanut.presentations.';
-const fields: Record<string, string> = {"grid": "grid", "snapGrid": "snap-grid", "smartGuides": "smart-guides", "rulers": "rulers", "guides": "guides", "notes": "notes", "panel": "panel", "appTheme": "app-theme", "gridSize": "grid-size", "notesHeight": "notes-height"};
+const legacyKey = 'fp-ui-prefs';
+const fields: Record<string, string> = {"grid": "grid", "snapGrid": "snap-grid", "smartGuides": "smart-guides", "rulers": "rulers", "guides": "guides", "notes": "notes", "panel": "panel", "appTheme": "theme", "gridSize": "grid-size", "notesHeight": "notes-height"};
 const choices: Record<string, string[]> = {"appTheme": ["system", "light", "dark"]};
 const numbers: Record<string, [number,number]> = {"notesHeight": [48, 8192], "gridSize": [1, 1000]};
 const flags = new Set<string>(["grid", "snapGrid", "smartGuides", "rulers", "guides", "notes", "panel"]);
@@ -34,7 +35,8 @@ export class Preferences {
     this.warning = host.ownerDocument.createElement('p');
     this.warning.setAttribute('role', 'status');
     this.warning.hidden = true;
-    host.append(this.warning);
+    // The editor fills the window, so a warning below it would not be seen.
+    host.prepend(this.warning);
   }
 
   private warn(message: string) {
@@ -63,6 +65,7 @@ export class Preferences {
       const cached = JSON.parse(storage(this.cache) ?? '{}');
       if (cached && typeof cached === 'object') this.values = cached;
     } catch { /* Ignore damaged browser data. */ }
+    const found = this.browserChoices();
     try {
       const [personal, effective] = await Promise.all([
         this.request<Snapshot>('/settings/personal', {signal: AbortSignal.timeout(5000)}),
@@ -72,33 +75,31 @@ export class Preferences {
       this.values = effective.values;
       this.remember();
       const changes: Record<string, Value> = {};
-      const consumed: string[] = [];
-      const legacy = (key: string, convert: (raw: string) => Record<string, unknown>) => {
-        const raw = storage(key);
-        if (raw === null) return;
-        try {
-          const entries = Object.entries(convert(raw));
-          for (const [name, value] of entries) {
-            if (!valid(name, value) || this.locked(name)) continue;
-            if (!Object.hasOwn(personal.values, prefix + fields[name])) changes[name] = value;
-          }
-          if (!entries.some(([name]) => this.locked(name))) consumed.push(key);
-        } catch { /* Never send unreadable legacy preferences. */ }
-      };
-      legacy('fp-ui-prefs', raw => {
-        const saved = JSON.parse(raw);
-        // Every save stored the default "light", which had no effect in the hosted editor. It is not a choice.
-        if (saved?.appTheme === 'light') delete saved.appTheme;
-        return saved;
-      });
+      for (const [name, value] of Object.entries(found ?? {})) {
+        if (!Object.hasOwn(personal.values, prefix + fields[name])) changes[name] = value;
+      }
       if (Object.keys(changes).length) await this.write(changes);
-      for (const key of consumed) {
-        try { localStorage.removeItem(key); } catch { /* Another load can retry this cleanup. */ }
+      if (found) {
+        try { localStorage.removeItem(legacyKey); } catch { /* Another load can retry this cleanup. */ }
       }
     } catch {
       this.snapshot = undefined;
+      // A choice that is still only in this browser is the last known value.
+      for (const [name, value] of Object.entries(found ?? {})) this.values[prefix + fields[name]] ??= {source:'personal', value};
       this.warn('Settings could not be loaded. Using the last available preferences.');
     }
+  }
+
+  /** Choices saved in this browser before the server stored them. Unreadable data is never sent. */
+  private browserChoices(): Record<string, Value> | undefined {
+    const raw = storage(legacyKey);
+    if (raw === null) return;
+    try {
+      const saved = JSON.parse(raw);
+      // Every save stored the default "light", which had no effect in the hosted editor. It is not a choice.
+      if (saved?.appTheme === 'light') delete saved.appTheme;
+      return Object.fromEntries(Object.entries(saved).filter((entry): entry is [string, Value] => valid(entry[0], entry[1])));
+    } catch { return; }
   }
 
   private async write(changes: Record<string, unknown>, defaults: Record<string, unknown> = {}) {

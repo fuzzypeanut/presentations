@@ -137,7 +137,7 @@ export function menubar(): { id: string; label: string; items: () => MenuItem[] 
           { label: 'Zoom in', shortcut: k('Mod+Alt+='), action: () => A.zoomBy(1.25) },
           { label: 'Zoom out', shortcut: k('Mod+Alt+-'), action: () => A.zoomBy(0.8) },
         ] },
-        { label: 'App theme', submenu: (['light', 'dark', 'system'] as const).map((t) => ({ label: t[0].toUpperCase() + t.slice(1), checked: ed.ui.appTheme === t, action: () => { ed.ui.appTheme = t; ed.savePrefs(); } })) },
+        { label: 'App theme', submenu: (['light', 'dark', 'system'] as const).map((t) => ({ label: t === 'system' && ed.hostedPreferences ? 'Match workspace' : t[0].toUpperCase() + t.slice(1), checked: ed.ui.appTheme === t, action: () => { ed.ui.appTheme = t; ed.savePrefs(); } })) },
       ],
     },
     {

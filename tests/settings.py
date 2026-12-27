@@ -108,7 +108,7 @@ def ready():
     raise AssertionError("Settings did not become ready")
 
 def settings():
-    key = "org.fuzzypeanut.presentations.app-theme"
+    key = "org.fuzzypeanut.presentations.theme"
     assert ready() == {"revision":0,"values":{}}
     update = dict(requestId=str(uuid4()),revision=0,values={key:"dark"})
     saved = request(fields=update)
@@ -129,7 +129,7 @@ def settings():
 
 def persisted():
     assert ready()["revision"] == 1
-    assert request(fields=dict(revision=1,requestId=str(uuid4()),values={"org.fuzzypeanut.presentations.app-theme":None}))["values"] == {}
+    assert request(fields=dict(revision=1,requestId=str(uuid4()),values={"org.fuzzypeanut.presentations.theme":None}))["values"] == {}
     print("PASS settings persistence and reset")
 
 if __name__ == "__main__":
