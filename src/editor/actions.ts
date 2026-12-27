@@ -9,7 +9,7 @@ import { applyParagraphProps, orderRange } from '../model/text';
 import { isEmbeddedRaster, uid } from '../model/util';
 import { adapters, blobToDataUrl } from '../adapters/local';
 import { deserialize, pruneAssets, serialize } from '../model/serialize';
-import { transient } from '../native/services';
+import { transient } from '../native/availability';
 import { FORMATS, formatForFile } from '../io/formats';
 import type { FidelityIssue } from '../adapters/interfaces';
 

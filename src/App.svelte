@@ -23,6 +23,7 @@
   import PreviewOverlay from './show/PreviewOverlay.svelte';
 
   import ReviewPanel from './native/ReviewPanel.svelte';
+  import { untilAvailable } from './native/availability';
   import type { LocalDraftJournal, RecoveredDraft } from './native/drafts';
   import type { HostedPresentations, Peer, Role } from './native/services';
 
@@ -158,8 +159,9 @@
       return;
     }
     if (hostedId && service) {
-      const summary = await service.summary(hostedId);
-      const doc = await service.load(hostedId);
+      const [id, client] = [hostedId, service];
+      // The page may have been reloaded because the service is away. Keep loading until it is back.
+      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active);
       if (!active) return;
       if (!doc) throw new Error('Presentation unavailable.');
       ed.replaceDoc(doc);

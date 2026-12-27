@@ -2,6 +2,7 @@ import type { DocumentSummary, PersistenceAdapter, RevisionHistoryAdapter } from
 import { createPresentation } from '../model/defaults';
 import { normalize, normalizeSlide, pruneAssets } from '../model/serialize';
 import { mergePresentations } from './merge';
+import { transient } from './availability';
 import { LocalDraftJournal } from './drafts';
 import type { Asset, Presentation, Slide } from '../model/types';
 
@@ -40,12 +41,6 @@ interface Observed {
 type Receipt = { body: string; revision?: number };
 /** A save whose result is not yet known. Sending it again with the same receipts applies it at most once. */
 interface Attempt { doc: Presentation; merged: Presentation; from: Observed; receipts: Map<string, Receipt> }
-
-/** Whether a failed request can succeed later without a change to it. */
-export function transient(error: unknown) {
-  const status = (error as { status?: number })?.status;
-  return status === undefined ? error instanceof TypeError : status === 0 || status === 429 || status >= 500;
-}
 
 function descriptor(doc: Presentation): Descriptor {
   const { slides, assets, ...rest } = doc;
