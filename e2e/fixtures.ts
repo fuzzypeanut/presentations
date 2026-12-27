@@ -8,9 +8,9 @@ const TYPES: Record<string, string> = {
   '.woff': 'font/woff', '.woff2': 'font/woff2', '.json': 'application/json', '.ico': 'image/x-icon',
 };
 
-/** Serve dist/ for http://fp.test/* without a server process. */
+/** Serve dist/ for https://fp.test/* without a server process. */
 async function serveDist(page: Page) {
-  await page.context().route('http://fp.test/**', (route) => {
+  await page.context().route('https://fp.test/**', (route) => {
     const url = new URL(route.request().url());
     let p = decodeURIComponent(url.pathname);
     if (p.endsWith('/')) p += 'index.html';
