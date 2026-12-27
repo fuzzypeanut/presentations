@@ -199,6 +199,15 @@ function attrJson(v: unknown): string {
   return escapeHtml(JSON.stringify(v));
 }
 
+/**
+ * Shows markup from textBodyToHtml in `root`. The workspace's content security policy ignores style attributes in
+ * markup, so the same declarations are also set through the element, which the policy allows.
+ */
+export function setTextHtml(root: HTMLElement, html: string) {
+  root.innerHTML = html;
+  for (const element of root.querySelectorAll<HTMLElement>('[style]')) element.style.cssText = element.getAttribute('style')!;
+}
+
 /** Render a text body to HTML. The same markup is used for display and for contenteditable editing. */
 export function textBodyToHtml(body: TextBody, opts: HtmlOptions): string {
   const scale = body.fitScale ?? 1;

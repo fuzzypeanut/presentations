@@ -1,5 +1,5 @@
 import type { TextBody, Theme } from '../model/types';
-import { runCss, textBodyToHtml } from '../model/text';
+import { runCss, setTextHtml, textBodyToHtml } from '../model/text';
 import { cssFontFamily, escapeHtml, resolveFont } from '../model/util';
 
 let host: HTMLDivElement | null = null;
@@ -22,7 +22,7 @@ export function measureTextHeight(body: TextBody, theme: Theme, boxWidth: number
   const d = body.defaults;
   const inner = textBodyToHtml({ ...body, fitScale: scale }, { theme });
   const style = `position:relative;inset:auto;width:${Number(boxWidth)}px;padding:${[t,r,b,l].map(n => Number(n) + 'px').join(' ')};font-family:${cssFontFamily(resolveFont(d.font, theme))};${runCss({ ...d, font: undefined }, theme, scale)}`;
-  h.innerHTML = `<div class="fp-text${body.wrap ? '' : ' fp-nowrap'}" style="${escapeHtml(style)}"><div class="fp-text-content">${inner}</div></div>`;
+  setTextHtml(h, `<div class="fp-text${body.wrap ? '' : ' fp-nowrap'}" style="${escapeHtml(style)}"><div class="fp-text-content">${inner}</div></div>`);
   const el = h.firstElementChild as HTMLElement;
   const height = el.getBoundingClientRect().height;
   h.innerHTML = '';

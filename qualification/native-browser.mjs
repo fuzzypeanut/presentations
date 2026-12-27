@@ -199,6 +199,8 @@ try {
     assert.equal(await page.getByLabel('Presentation title').inputValue(),'Large synthetic deck');
     // The slide list scrolls; it must not stretch the page and move the open slide out of view.
     assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)<100);
+    // The workspace's content security policy ignores style attributes in markup; text formatting must still apply.
+    assert.ok(await page.getByTestId('slide-host').locator('.fp-text-content [style]:not([style=""])').first().evaluate(element=>element.style.length));
     const old=await json(await get('?id='+id+'&part=chunk:'+asset+':0&at='+revision));
     assert.equal(old,bytes);
     const changed={id,operation:'save',requestId:randomUUID(),parts:[{key:'slide:perf-0',body:{...example,id:'perf-0',notes:'saved after measuring'}}]};

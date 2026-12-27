@@ -8,7 +8,7 @@ import type { ContainerRef, Paragraph, Presentation, RunStyle, ShapeKind, Slide,
 import { createPresentation } from '../model/defaults';
 import { History, execute } from '../model/history';
 import { containerElements, expandGroups, findElement, setGeometry, setText, setTextBodyProps, type Recipe } from '../model/commands';
-import { applyRunStyle, commonStyle, domToTextPos, isCollapsed, orderRange, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
+import { applyRunStyle, commonStyle, domToTextPos, isCollapsed, orderRange, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
 import type { EditingState } from '../render/types';
 import { computeFitScale, measureTextHeight } from './measure';
 import { trackCommand } from './perf';
@@ -409,7 +409,7 @@ class EditorState {
   rerenderText(body: TextBody, range: TextRange | null) {
     const root = this.textRoot;
     if (!root) return;
-    root.innerHTML = textBodyToHtml(body, { theme: this.doc.theme });
+    setTextHtml(root, textBodyToHtml(body, { theme: this.doc.theme }));
     const sel = window.getSelection();
     if (!sel) return;
     const r = document.createRange();
