@@ -6,3 +6,4 @@ Application requirements moved from [platform history](https://github.com/fuzzyp
 - [Done · 0016 3 presentations collaboration](Done/0016-3-presentations-collaboration.md)
 - [Done · 0016 4 presentations office interoperability](Done/0016-4-presentations-office-interoperability.md)
 - [Done · 0016 presentations native](Done/0016-presentations-native.md)
+- [Done · 0071 presentations settings](Done/0071-presentations-settings.md)

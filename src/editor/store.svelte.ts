@@ -51,8 +51,12 @@ export interface UiPrefs {
 
 const PREFS_KEY = 'fp-ui-prefs';
 
+function defaults(): UiPrefs {
+  return { grid: false, snapGrid: false, smartGuides: true, rulers: true, guides: true, notes: true, panel: false, appTheme: 'light', gridSize: 20, notesHeight: 110 };
+}
+
 function loadPrefs(): UiPrefs {
-  const d: UiPrefs = { grid: false, snapGrid: false, smartGuides: true, rulers: true, guides: true, notes: true, panel: false, appTheme: 'light', gridSize: 20, notesHeight: 110 };
+  const d = defaults();
   try {
     return { ...d, ...JSON.parse(localStorage.getItem(PREFS_KEY) || '{}') };
   } catch {
@@ -462,7 +466,34 @@ class EditorState {
     setTimeout(() => (this.toasts = this.toasts.filter((t) => t.id !== id)), kind === 'error' ? 6000 : 3000);
   }
 
+  private preferences?: import('../preferences').Preferences;
+  private onTheme?: (theme: string) => void;
+  private hostedDefaults = defaults();
+
+  get hostedPreferences() { return !!this.preferences; }
+
+  configurePreferences(settings?: import('../preferences').Preferences, onTheme?: (theme: string) => void) {
+    this.preferences = settings;
+    this.onTheme = onTheme;
+    const current = defaults();
+    if (settings) {
+      // Without a choice, the hosted editor follows the workspace theme.
+      current.appTheme = 'system';
+      this.hostedDefaults = { ...current };
+      for (const [key, value] of Object.entries(current)) {
+        Object.assign(current, { [key]: settings.read(key, value) });
+      }
+    }
+    this.ui = current;
+    onTheme?.(current.appTheme);
+  }
+
   savePrefs() {
+    if (this.preferences) {
+      this.onTheme?.(this.ui.appTheme);
+      void this.preferences.save({ ...this.ui }, { ...this.hostedDefaults });
+      return;
+    }
     localStorage.setItem(PREFS_KEY, JSON.stringify(this.ui));
   }
 
