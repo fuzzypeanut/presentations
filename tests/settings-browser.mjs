@@ -111,7 +111,16 @@ async function draftOnClose(page) {
   await page.getByText('Access to this presentation has ended.').waitFor();
   assert.equal(await closeEditor(page), 3, 'a refused synchronization deleted the draft');
   await page.evaluate(() => { window.down = window.denied = false; });
-  console.log('PASS an edit made just before the editor closes is in the local draft, and a restored draft stays until it is saved');
+  // A restored presentation must accept the next edit, also when no member changes it first.
+  await openEditor(page);
+  await page.getByRole('button', {name:'Restore local draft'}).click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Presentation title"]').value === 'Refused title');
+  const state = page.getByTestId('save-state');
+  await state.getByText('Saved', {exact:true}).waitFor();
+  await title.fill('Edited after the restore');
+  await title.press('Enter');
+  await state.getByText('Unsaved changes', {exact:true}).waitFor({timeout:5000});
+  console.log('PASS an edit made just before the editor closes is in the local draft, a restored draft stays until it is saved, and the restored presentation can be edited');
 }
 async function command(page, ...labels) {
   await page.getByTestId('menu-view').click();

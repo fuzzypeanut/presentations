@@ -33,7 +33,8 @@
   let panel = $state<'sharing' | 'comments' | 'history' | null>(null);
   let syncTimer: ReturnType<typeof setTimeout> | undefined;
   let journal: LocalDraftJournal | undefined;
-  let recovery = $state<RecoveredDraft | undefined>();
+  // Raw: the document commands cannot change a reactive proxy, so a restored draft would refuse every edit.
+  let recovery = $state.raw<RecoveredDraft | undefined>();
   let draftError = $state(false);
   let disconnected = $state(false);
   let restricted = $state(false);
