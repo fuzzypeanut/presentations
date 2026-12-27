@@ -52,11 +52,108 @@ manifest = {
     "platform": ">=1.0.0 <2.0.0", "sdks": {"rust": ">=0.1.0 <0.2.0", "typescript": ">=0.1.0 <0.2.0"},
     "dependencies": [], "capabilities": {"provided": [{"id":plugin+".resources","version":"1.0.0","route":"personal",
         "contract":{"path":"/office-resources.openapi.json","digest":stage(Path(__file__).with_name("office-resources.openapi.json"))}}], "consumed": []},
+    "settings": [
+        {
+            "id": "org.fuzzypeanut.presentations.grid",
+            "title": "Show grid",
+            "description": "Show the grid on the slide.",
+            "levels": [
+                "personal"
+            ],
+            "type": "boolean"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.snap-grid",
+            "title": "Snap to grid",
+            "description": "Align objects to the grid while moving or resizing them.",
+            "levels": [
+                "personal"
+            ],
+            "type": "boolean"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.smart-guides",
+            "title": "Smart guides",
+            "description": "Show alignment guides next to other objects while moving them.",
+            "levels": [
+                "personal"
+            ],
+            "type": "boolean"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.rulers",
+            "title": "Rulers",
+            "description": "Show rulers beside the slide.",
+            "levels": [
+                "personal"
+            ],
+            "type": "boolean"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.guides",
+            "title": "Guides",
+            "description": "Show the guides placed on the slide.",
+            "levels": [
+                "personal"
+            ],
+            "type": "boolean"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.notes",
+            "title": "Speaker notes",
+            "description": "Show the speaker notes below the slide.",
+            "levels": [
+                "personal"
+            ],
+            "type": "boolean"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.panel",
+            "title": "Format options",
+            "description": "Show the format options panel.",
+            "levels": [
+                "personal"
+            ],
+            "type": "boolean"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.theme",
+            "title": "Editor theme",
+            "description": 'Use a light or dark editor, or "system" to follow the workspace theme.',
+            "levels": [
+                "personal"
+            ],
+            "type": "choice",
+            "choices": [
+                "system",
+                "light",
+                "dark"
+            ]
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.grid-size",
+            "title": "Grid size",
+            "description": "Grid spacing in slide units, from 1 to 1000.",
+            "levels": [
+                "personal"
+            ],
+            "type": "number"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.notes-height",
+            "title": "Speaker notes height",
+            "description": "Height of the speaker notes in pixels, from 48 to 8192.",
+            "levels": [
+                "personal"
+            ],
+            "type": "number"
+        }
+    ],
     "permissions": {"definitions": [{"id":action,"description":"Manage your own presentations in this organization"}],
                     "requests": [{"id":action,"optional":False}]},
     "services": [{"id":"api","image":{"repository":repository,"digest":digest},"port":8080,
                   "health":{"liveness":health,"readiness":health},"resources":{"cpuMillis":250,"memoryMiB":384},
-                  "storage":{"database":True},"audit":True,"migration":{"targetRevision":"0003","mode":"expand"}}],
+                  "storage":{"database":True},"audit":True,"migration":{"targetRevision":"0004","mode":"expand"}}],
     "registrations": {"navigation":{"version":"1.0.0","parent":"org.fuzzypeanut.files"},
                       "routes":[{"id":"personal","prefix":"/api/v1/plugins/" + plugin,"service":"api",
                                  "methods":["GET","POST","PUT","DELETE"],"permission":action,
