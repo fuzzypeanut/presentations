@@ -47,7 +47,8 @@
       peers = update.peers;
       if (!writable(role) && !ed.readOnly) {
         A.cancelScheduledSave();
-        journal?.confirmed();
+        // The stored draft stays: access can return, and a proxy can answer 403 for another failure.
+        journal?.close();
         journal = undefined;
         recovery = undefined;
         ed.readOnly = true;
@@ -72,7 +73,7 @@
       const status = (failure as {status?: number})?.status;
       if (status === 401 || status === 403 || status === 404) {
         A.cancelScheduledSave();
-        journal?.confirmed();
+        journal?.close();
         journal = undefined;
         recovery = undefined;
         restricted = true;
@@ -90,20 +91,36 @@
   }
 
   async function prepareDraft(id: string, client: HostedPresentations) {
-    const next = journal = client.draft(id, () => { if (active) draftError = true; });
-    try {
-      const found = await next.recovery();
-      if (active && journal === next && !ed.readOnly) recovery = found;
-    } catch { if (active) draftError = true; }
+    journal = client.draft(id, failed => { if (active) draftError = failed; });
+    await nextDraft();
   }
 
-  function applyDraft() {
+  /** Offers the newest local draft that was not offered yet. */
+  async function nextDraft() {
+    const current = journal;
+    try {
+      const found = await current?.recovery();
+      if (active && journal === current && !ed.readOnly) recovery = found;
+    } catch { if (active && journal === current) draftError = true; }
+  }
+
+  async function discardDraft() {
+    await recovery?.discard();
+    recovery = undefined;
+    await nextDraft();
+  }
+
+  async function applyDraft() {
     if (!recovery || !hostedId || !service || ed.readOnly || recovery.revision !== service.revision(hostedId)) return;
     const slide = ed.currentSlideId;
     ed.replaceDoc(recovery.content);
     if (ed.doc.slides.some(item => item.id === slide)) ed.goToSlide(slide);
-    void recovery.discard();
+    // The new copy is not safe before it is saved. Until then the old draft stays.
+    const restored = recovery;
     recovery = undefined;
+    if (!await A.saveNow()) return;
+    await restored.discard();
+    if (active) await nextDraft();
   }
 
   $effect(() => {
@@ -231,6 +248,7 @@
     }
     return () => {
       active = false;
+      journal?.close();
       clearTimeout(syncTimer);
       if (hostedId) A.cancelScheduledSave();
       disposeChanges?.();
@@ -281,7 +299,7 @@
             link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
           }}>Download local draft</button>
         {/if}
-        <button onclick={() => {void recovery?.discard(); recovery = undefined;}}>Discard local draft</button>
+        <button onclick={discardDraft}>Discard local draft</button>
       </div>
     {/if}
     {#if draftError}<p role="status">Encrypted offline recovery is unavailable.</p>{/if}

@@ -87,7 +87,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
 
   constructor(private readonly request: Request, private readonly organization: string, private readonly actor: string) {}
 
-  draft(id: string, onError: () => void) {
+  draft(id: string, onError: (failed: boolean) => void) {
     return new LocalDraftJournal(this.request, this.organization, this.actor, id, onError);
   }
 

@@ -36,13 +36,15 @@ async function mount(page, offline = false, actorId = 'one', editor = false) {
     window.instance = await mount(document.querySelector('main'), {
       organization:'example', location:editor ? '/presentation/' + window.deck.id : '/', user:{actorId}, navigate:()=>false,
       async request(path, options) {
+        if (window.denied && !path.startsWith('/settings/')) throw Object.assign(new Error('denied'), {status:403});
+        if (window.down) throw Object.assign(new Error('unavailable'), {status:503});
         if (!path.startsWith('/settings/')) {
           const body = options?.body && JSON.parse(options.body);
           if (body?.operation === 'create') { window.deck = body; return {id:body.id, revision:1}; }
           const query = new URLSearchParams(path.split('?')[1]);
           if (query.has('part')) return window.deck.parts.find(part => part.key === query.get('part')).body;
           if (query.has('sync')) return {revision:1, role:'owner', peers:[], parts:[], reset:false};
-          if (path.startsWith('/draft-key/')) return {key:'A'.repeat(43)};
+          if (query.has('draftKey')) return {key:'A'.repeat(43)};
           if (query.get('id')) return {id:window.deck.id, revision:1, title:'Example', role:'owner', starred:false,
             updatedAt:'2026-01-01T00:00:00Z'};
           return {items:[],next:null};
@@ -62,6 +64,54 @@ async function openEditor(page, offline = false) {
   }
   await mount(page, offline, 'one', true);
   await page.locator('[data-testid=app][data-ready=true]').waitFor();
+}
+// The Shell unmounts the editor before it reloads the page. The newest edit must be in the draft when that is done,
+// however slow the browser is.
+const slowDrafts = page => page.evaluate(() => {
+  const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  crypto.subtle.encrypt = async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return encrypt(...args);
+  };
+});
+const closeEditor = page => page.evaluate(async () => {
+  await window.instance.unmount();
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('fp.presentations.encrypted-drafts', 1);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const all = db.transaction('drafts').objectStore('drafts').getAll();
+  await new Promise(resolve => { all.onsuccess = resolve; });
+  db.close();
+  return all.result.length;
+});
+async function draftOnClose(page) {
+  await page.evaluate(() => { window.down = true; });
+  await slowDrafts(page);
+  const title = page.getByLabel('Presentation title');
+  await title.fill('Unsaved title');
+  await title.press('Enter');
+  assert.equal(await closeEditor(page), 1, 'the editor closed before its draft was written');
+  await page.evaluate(() => { window.down = false; });
+  await openEditor(page);
+  // The restored copy cannot be saved yet, so the old draft must stay beside the draft of the new copy.
+  await page.evaluate(() => { window.down = true; });
+  await page.getByRole('button', {name:'Restore local draft'}).click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Presentation title"]').value === 'Unsaved title');
+  assert.equal(await closeEditor(page), 2, 'the draft was discarded before its content was saved');
+  // A refused synchronization closes the presentation. It must not take the unsaved edit from this browser too.
+  await page.evaluate(() => { window.down = false; });
+  await openEditor(page);
+  await page.evaluate(() => { window.down = true; });
+  await slowDrafts(page);
+  await title.fill('Refused title');
+  await title.press('Enter');
+  await page.evaluate(() => { window.denied = true; });
+  await page.getByText('Access to this presentation has ended.').waitFor();
+  assert.equal(await closeEditor(page), 3, 'a refused synchronization deleted the draft');
+  await page.evaluate(() => { window.down = window.denied = false; });
+  console.log('PASS an edit made just before the editor closes is in the local draft, and a restored draft stays until it is saved');
 }
 async function command(page, ...labels) {
   await page.getByTestId('menu-view').click();
@@ -115,6 +165,7 @@ try {
   assert.equal(await read(second), "dark");
   await second.waitForFunction(() => window.settings('/settings/personal').then(saved => saved.revision === 4));
   assert.equal(snapshot.values[key], 'system');
+  await draftOnClose(second);
   await openEditor(second, true);
   await second.locator('.fp-presentations .grid').waitFor();
   const box = await second.getByText(/Settings could not be loaded/).boundingBox();

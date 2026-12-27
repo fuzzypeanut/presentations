@@ -6,6 +6,7 @@ import { configureAdapters, createLocalAdapters } from './adapters/local';
 import { createPresentation } from './model/defaults';
 import { ed } from './editor/store.svelte';
 import { configureFileHost } from './editor/actions';
+import { draftsWritten } from './native/drafts';
 import { HostedPresentations, type Request } from './native/services';
 import '@fontsource/roboto/latin-400.css';
 import '@fontsource/roboto/latin-500.css';
@@ -95,7 +96,8 @@ export async function mount(target: HTMLElement, context: Context) {
     const component = route
       ? mountComponent(App, { target: root, props: { hostedId: route[1], service, audienceMode: params.get('mode') === 'audience' } })
       : mountComponent(Library, { target: root, props: { service, navigate, base } });
-    return { async unmount() { try { await unmount(component); } finally { dispose(); } } };
+    // The Shell waits for this before it reloads the page.
+    return { async unmount() { try { await unmount(component); } finally { dispose(); await draftsWritten(); } } };
   } catch (error) {
     dispose();
     throw error;

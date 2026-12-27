@@ -126,13 +126,15 @@ describe('hosted collaboration', () => {
   it('does not let a restored draft undo a change that the editor has not received', async () => {
     const { server, id, ana, ben, mine, theirs } = await shared();
     let doc = rename(mine, 0, 0, 'Ana 1');
+    // An editor without draftRevision() marks a draft with the revision that it last observed.
+    const draftRevision = () => (ana.draftRevision ?? ana.revision).call(ana, id);
     await ana.save(doc);
-    expect(ana.draftRevision(id)).toBe(server.revision);
+    expect(draftRevision()).toBe(server.revision);
     await ben.save(rename(theirs, 0, 1, 'Ben'));
     // Both saves happen while the member keeps typing, so the editor never receives Ben's change.
     await ana.save(doc = rename(doc, 0, 0, 'Ana 2'));
     await ana.save(doc = rename(doc, 0, 0, 'Ana 3'));
-    const draft = { revision: ana.draftRevision(id), content: rename(doc, 0, 0, 'Ana 4') };
+    const draft = { revision: draftRevision(), content: rename(doc, 0, 0, 'Ana 4') };
     // The page reloads. The editor restores a draft only at the revision that it was made from.
     const reloaded = new HostedPresentations(server.request, 'household', 'ana');
     await reloaded.load(id);
@@ -140,7 +142,7 @@ describe('hosted collaboration', () => {
     expect(nameOf(await latest(server, id), 0, 1)).toBe('Ben');
     const update = await ana.live(id, { slideId: doc.slides[0].id, objectIds: [] });
     await ana.refresh(id, update.revision, update.parts, update.reset, () => true);
-    expect(ana.draftRevision(id)).toBe(server.revision);
+    expect(draftRevision()).toBe(server.revision);
   });
 
   it('refuses to delete the last two slides from two sides', async () => {
