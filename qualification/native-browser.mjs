@@ -117,6 +117,7 @@ try {
       await grant('viewer');
       assert.equal((await json(await peerGet('?id='+id))).role,'viewer');
       assert.equal((await peerGet('?id='+id+'&draftKey=true')).status(),403);
+      assert.equal((await context.request.get(api+'?id='+id+'&draftKey=true',{headers})).status(),200);
       await peerPage.goto(destination);
       await peerPage.getByText('View only',{exact:true}).waitFor();
       await writeFile('/state/group-observed','ready');
