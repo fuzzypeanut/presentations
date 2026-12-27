@@ -35,8 +35,8 @@ interface Observed {
   doc: Presentation;
   /** What the editor's copy is based on. It differs from `doc` until the editor receives members' changes. */
   seen: Presentation;
-  /** A save was committed after a member's change, so `doc` is older than the stored presentation. */
-  behind?: boolean;
+  /** The revision of this editor's save when it was committed after a member's change, so `doc` is older than it. */
+  behind?: number;
 }
 type Receipt = { body: string; revision?: number };
 /** A save whose result is not yet known. Sending it again with the same receipts applies it at most once. */
@@ -210,8 +210,10 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
   async refresh(id: string, revision: number, keys: string[], reset: boolean, accept: () => boolean) {
     const previous = this.observed.get(id);
     if (!previous || this.attempts.has(id)) return;
+    // An update from before this editor's own save would take that save back in the editor.
+    if (previous.behind && revision < previous.behind) return;
     const current = previous.revision >= revision;
-    if (current && (previous.behind || previous.seen === previous.doc)) return;
+    if (current && previous.seen === previous.doc) return;
     const doc = current ? previous.doc : await this.stored(id, previous.doc, revision, keys, reset);
     if (this.observed.get(id) !== previous || !accept()) return;
     this.observed.set(id, {doc, revision: Math.max(revision, previous.revision), seen: doc});
@@ -302,7 +304,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       const {revision, uninterrupted} = await this.send(merged, from, receipts);
       this.observed.set(doc.id, uninterrupted ? {revision, doc: merged, seen: doc}
         // Another writer committed in between. Keep the old revision as the synchronization cursor.
-        : {revision: from.revision, doc: from.doc, seen: doc, behind: true});
+        : {revision: from.revision, doc: from.doc, seen: doc, behind: revision});
       this.attempts.delete(doc.id);
     } catch (failure) {
       if (!transient(failure)) this.attempts.delete(doc.id);

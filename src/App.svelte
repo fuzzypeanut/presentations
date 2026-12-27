@@ -99,7 +99,9 @@
 
   function applyDraft() {
     if (!recovery || !hostedId || !service || ed.readOnly || recovery.revision !== service.revision(hostedId)) return;
+    const slide = ed.currentSlideId;
     ed.replaceDoc(recovery.content);
+    if (ed.doc.slides.some(item => item.id === slide)) ed.goToSlide(slide);
     void recovery.discard();
     recovery = undefined;
   }

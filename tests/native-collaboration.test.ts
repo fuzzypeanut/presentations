@@ -110,6 +110,19 @@ describe('hosted collaboration', () => {
     expect([nameOf(shown!, 0, 0), nameOf(shown!, 0, 1)]).toEqual(['Ana 3', 'Ben']);
   });
 
+  it('keeps its own save when an update from before that save arrives after it', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    await ben.save(rename(theirs, 0, 1, 'Ben'));
+    const update = await ana.live(id, { slideId: mine.slides[0].id, objectIds: [] });
+    const doc = rename(mine, 0, 0, 'Ana 1');
+    await ana.save(doc);
+    const shown = await ana.refresh(id, update.revision, update.parts, update.reset, () => true) ?? doc;
+    expect(nameOf(shown, 0, 0)).toBe('Ana 1');
+    await ana.save(rename(shown, 0, 0, 'Ana 2'));
+    const stored = await latest(server, id);
+    expect([nameOf(stored, 0, 0), nameOf(stored, 0, 1)]).toEqual(['Ana 2', 'Ben']);
+  });
+
   it('adds an object to a slide that a member changed at the same time', async () => {
     const { server, id, ana, ben, mine, theirs } = await shared();
     await ben.save(rename(theirs, 0, 1, 'Ben'));
