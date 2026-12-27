@@ -43,7 +43,7 @@ async function mount(page, offline = false, actorId = 'one', editor = false) {
           if (body?.operation === 'create') { window.deck = body; return {id:body.id, revision:1}; }
           const query = new URLSearchParams(path.split('?')[1]);
           if (query.has('part')) return window.deck.parts.find(part => part.key === query.get('part')).body;
-          if (query.has('sync')) return {revision:1, role:'owner', peers:[], parts:[], reset:false};
+          if (query.has('sync')) return {revision:window.remote ?? 1, role:'owner', peers:[], parts:[], reset:false};
           if (query.has('draftKey')) return {key:'A'.repeat(43)};
           if (query.get('id')) return {id:window.deck.id, revision:1, title:'Example', role:'owner', starred:false,
             updatedAt:'2026-01-01T00:00:00Z'};
@@ -111,6 +111,12 @@ async function draftOnClose(page) {
   await page.getByText('Access to this presentation has ended.').waitFor();
   assert.equal(await closeEditor(page), 3, 'a refused synchronization deleted the draft');
   await page.evaluate(() => { window.down = window.denied = false; });
+  // Another member saves while the draft is offered. It can then only be downloaded, and the offer must say so.
+  await openEditor(page);
+  await page.getByRole('button', {name:'Restore local draft'}).waitFor();
+  await page.evaluate(() => { window.remote = 2; });
+  await page.getByRole('button', {name:'Download local draft'}).waitFor({timeout:5000});
+  await page.evaluate(() => { window.remote = undefined; });
   // A restored presentation must accept the next edit, also when no member changes it first.
   await openEditor(page);
   await page.getByRole('button', {name:'Restore local draft'}).click();

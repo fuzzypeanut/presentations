@@ -69,6 +69,7 @@
         const doc = await client.refresh(id, update.revision, update.parts, update.reset, canRefresh);
         if (doc && canRefresh()) ed.receive(doc);
       }
+      reviewDraft();
     } catch (failure) {
       if (!active) return;
       const status = (failure as {status?: number})?.status;
@@ -105,6 +106,11 @@
     } catch { if (active && journal === current) draftError = true; }
   }
 
+  /** The service's revision is not reactive. Shows again whether the offered draft can be restored or only downloaded. */
+  function reviewDraft() {
+    if (recovery) recovery = {...recovery};
+  }
+
   async function discardDraft() {
     await recovery?.discard();
     recovery = undefined;
@@ -112,7 +118,8 @@
   }
 
   async function applyDraft() {
-    if (!recovery || !hostedId || !service || ed.readOnly || recovery.revision !== service.revision(hostedId)) return;
+    if (!recovery || !hostedId || !service || ed.readOnly) return;
+    if (recovery.revision !== service.revision(hostedId)) return reviewDraft();
     const slide = ed.currentSlideId;
     ed.replaceDoc(recovery.content);
     if (ed.doc.slides.some(item => item.id === slide)) ed.goToSlide(slide);
