@@ -1,6 +1,7 @@
 import type { DocumentSummary, PersistenceAdapter, RevisionHistoryAdapter } from '../adapters/interfaces';
 import { createPresentation } from '../model/defaults';
 import { normalize, normalizeSlide, pruneAssets } from '../model/serialize';
+import { mergePresentations } from './merge';
 import { LocalDraftJournal } from './drafts';
 import type { Asset, Presentation, Slide } from '../model/types';
 
@@ -24,6 +25,27 @@ type AssetDescriptor = Omit<Asset, 'data'> & { chunks: number };
 const blockSize = 900_000;
 const maximumRequest = 2_700_000;
 const path = '/decks';
+const saveAttempts = 20;
+
+/** The state of a presentation that this browser last read or wrote. */
+interface Observed {
+  revision: number;
+  /** The stored presentation at `revision`. */
+  doc: Presentation;
+  /** What the editor's copy is based on. It differs from `doc` until the editor receives members' changes. */
+  seen: Presentation;
+  /** A save was committed after a member's change, so `doc` is older than the stored presentation. */
+  behind?: boolean;
+}
+type Receipt = { body: string; revision?: number };
+/** A save whose result is not yet known. Sending it again with the same receipts applies it at most once. */
+interface Attempt { doc: Presentation; merged: Presentation; from: Observed; receipts: Map<string, Receipt> }
+
+/** Whether a failed request can succeed later without a change to it. */
+export function transient(error: unknown) {
+  const status = (error as { status?: number })?.status;
+  return status === undefined ? error instanceof TypeError : status === 0 || status === 429 || status >= 500;
+}
 
 function descriptor(doc: Presentation): Descriptor {
   const { slides, assets, ...rest } = doc;
@@ -60,8 +82,10 @@ function assetParts(asset: Asset): Part[] {
 }
 
 export class HostedPresentations implements PersistenceAdapter, RevisionHistoryAdapter {
-  private observed = new Map<string, { revision: number; doc: Presentation }>();
-  private pending = new Map<string, { body: string; revision?: number }>();
+  private observed = new Map<string, Observed>();
+  private pending = new Map<string, Receipt>();
+  private attempts = new Map<string, Attempt>();
+  private selections = new Map<string, Selection>();
   private queue = Promise.resolve();
 
   constructor(private readonly request: Request, private readonly organization: string, private readonly actor: string) {}
@@ -70,26 +94,27 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     return new LocalDraftJournal(this.request, this.organization, this.actor, id, onError);
   }
 
-  private async write(command: object, revision?: number): Promise<Head> {
+  private async write(command: object, revision?: number, kept?: Map<string, Receipt>): Promise<Head> {
+    const receipts = kept ?? this.pending;
     const replay = JSON.stringify(command);
-    let receipt = this.pending.get(replay);
+    let receipt = receipts.get(replay);
     if (!receipt) {
       const body = JSON.stringify({ ...command, requestId: crypto.randomUUID() });
       if (new TextEncoder().encode(body).length > maximumRequest) {
         throw new Error('This change exceeds the size limit. Make smaller edits and try again.');
       }
       receipt = { body, revision };
-      this.pending.set(replay, receipt);
+      receipts.set(replay, receipt);
     }
     try {
       return await this.request<Head>(path, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', ...(receipt.revision ? { 'If-Match': '"' + receipt.revision + '"' } : {}) },
       body: receipt.body,
-      }).then(response => { this.pending.delete(replay); return response; });
+      }).then(response => { if (!kept) receipts.delete(replay); return response; });
     } catch (failure) {
       const status = (failure as {status?: number})?.status;
-      if (status && status >= 400 && status < 500) this.pending.delete(replay);
+      if (status && status >= 400 && status < 500) receipts.delete(replay);
       throw failure;
     }
   }
@@ -179,6 +204,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
   revision(id: string) { return this.observed.get(id)?.revision; }
 
   async live(id: string, selection: Selection) {
+    this.selections.set(id, selection);
     const revision = this.revision(id);
     return this.request<{revision: number; role: Role; peers: Peer[]; parts: string[]; reset: boolean}>(
       path + '?' + new URLSearchParams({id, sync: 'true', ...(revision ? {at: String(revision)} : {})}),
@@ -188,21 +214,31 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
 
   async refresh(id: string, revision: number, keys: string[], reset: boolean, accept: () => boolean) {
     const previous = this.observed.get(id);
-    if (!previous || previous.revision >= revision) return;
-    let doc: Presentation;
-    if (reset || keys.some(key => !key.startsWith('slide:'))) {
-      doc = await this.load(id, String(revision));
-    } else {
-      const slides = await Promise.all(previous.doc.slides.map(slide =>
-        keys.includes('slide:' + slide.id) ? this.part<Slide>(id, 'slide:' + slide.id, revision)
-          .then(part => normalizeSlide(part, previous.doc.layouts)) : slide));
-      const head = await this.summary(id);
-      if (head.revision !== revision) return;
-      doc = {...previous.doc, title: head.title, slides};
-    }
+    if (!previous || this.attempts.has(id)) return;
+    const current = previous.revision >= revision;
+    if (current && (previous.behind || previous.seen === previous.doc)) return;
+    const doc = current ? previous.doc : await this.stored(id, previous.doc, revision, keys, reset);
     if (this.observed.get(id) !== previous || !accept()) return;
-    this.observed.set(id, {doc, revision});
+    this.observed.set(id, {doc, revision: Math.max(revision, previous.revision), seen: doc});
     return doc;
+  }
+
+  /** The presentation at `revision`, reading only the parts that changed since `previous`. */
+  private async stored(id: string, previous: Presentation, revision: number, keys: string[], reset: boolean) {
+    if (reset || keys.some(key => !key.startsWith('slide:'))) return this.load(id, String(revision));
+    return {...previous, slides: await Promise.all(previous.slides.map(slide =>
+      keys.includes('slide:' + slide.id) ? this.part<Slide>(id, 'slide:' + slide.id, revision)
+        .then(part => normalizeSlide(part, previous.layouts)) : slide))};
+  }
+
+  /** Reads what members stored since the last observed revision, without changing what the editor shows. */
+  private async catchUp(id: string) {
+    const previous = this.observed.get(id)!;
+    const update = await this.live(id, this.selections.get(id) ?? {slideId: previous.seen.slides[0].id, objectIds: []});
+    if (update.revision <= previous.revision) return false;
+    const doc = await this.stored(id, previous.doc, update.revision, update.parts, update.reset);
+    this.observed.set(id, {doc, revision: update.revision, seen: previous.seen});
+    return true;
   }
 
   async load(id: string, version?: string): Promise<Presentation> {
@@ -215,7 +251,10 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       slides.push(...await Promise.all(meta.slideIds.slice(cursor, cursor + 8).map(slide => this.part<Slide>(id, 'slide:' + slide, at))));
     }
     const doc = normalize({ ...meta, id, title: version ? meta.title : item.title, slides, assets: await this.assets(id, meta.assetIds, at) });
-    if (!version) this.observed.set(id, { revision: at, doc });
+    if (!version) {
+      this.attempts.delete(id);
+      this.observed.set(id, { revision: at, doc, seen: doc });
+    }
     return doc;
   }
 
@@ -231,7 +270,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       parts: [{ key: 'meta', body: descriptor(cleaned) }, ...cleaned.slides.map(slide => ({ key: 'slide:' + slide.id, body: slide })),
         ...Object.values(cleaned.assets).flatMap(assetParts)],
     });
-    this.observed.set(cleaned.id, { revision: 1, doc: cleaned });
+    this.observed.set(cleaned.id, { revision: 1, doc: cleaned, seen: cleaned });
     return cleaned;
   }
 
@@ -242,8 +281,41 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
   }
 
   private async saveChanges(doc: Presentation) {
-    const previous = this.observed.get(doc.id);
-    if (!previous) throw new Error('Open this presentation in its own tab before editing.');
+    if (!this.observed.has(doc.id)) throw new Error('Open this presentation in its own tab before editing.');
+    const unconfirmed = this.attempts.get(doc.id);
+    if (unconfirmed) {
+      try { await this.commit(unconfirmed); } catch (failure) {
+        // A refused save was never applied. Its changes are still part of the document that is saved below.
+        if (this.attempts.has(doc.id)) throw failure;
+      }
+    }
+    for (let attempt = 1; ; attempt++) {
+      if (this.observed.get(doc.id)!.behind) await this.catchUp(doc.id);
+      const from = this.observed.get(doc.id)!;
+      // Changes to different objects are combined. A change to the same object is refused here or by the server.
+      const merged = pruneAssets(mergePresentations(from.seen, doc, from.doc));
+      try { return await this.commit({doc, merged, from, receipts: new Map()}); } catch (failure) {
+        if ((failure as {status?: number})?.status !== 412 || attempt === saveAttempts || !await this.catchUp(doc.id)) throw failure;
+      }
+    }
+  }
+
+  private async commit(attempt: Attempt) {
+    const {doc, merged, from, receipts} = attempt;
+    this.attempts.set(doc.id, attempt);
+    try {
+      const {revision, uninterrupted} = await this.send(merged, from, receipts);
+      this.observed.set(doc.id, uninterrupted ? {revision, doc: merged, seen: doc}
+        // Another writer committed in between. Keep the old revision as the synchronization cursor.
+        : {revision: from.revision, doc: from.doc, seen: doc, behind: true});
+      this.attempts.delete(doc.id);
+    } catch (failure) {
+      if (!transient(failure)) this.attempts.delete(doc.id);
+      throw failure;
+    }
+  }
+
+  private async send(doc: Presentation, previous: Observed, receipts: Map<string, Receipt>) {
     const actions: Part[] = [];
     const old = previous.doc;
     const oldSlides = new Map(old.slides.map(slide => [slide.id, slide]));
@@ -262,22 +334,19 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     let uninterrupted = true;
     for (const asset of newAssets) {
       for (const part of assetParts(asset)) {
-        const result = await this.write({ operation: 'save', id: doc.id, parts: [part] }, revision);
+        const result = await this.write({ operation: 'save', id: doc.id, parts: [part] }, revision, receipts);
         uninterrupted &&= result.revision === revision + 1;
         revision = result.revision;
-
       }
     }
     if (JSON.stringify(meta) !== JSON.stringify(oldMeta)) actions.push({ key: 'meta', body: meta });
-    if (!actions.length) return;
+    if (!actions.length) return {revision, uninterrupted};
     const next = await this.write({
       operation: 'save', id: doc.id, parts: actions,
       ...(doc.title !== old.title ? {title: doc.title} : {}),
       ...(doc.slides.length !== old.slides.length ? {slideCount: doc.slides.length} : {}),
-    }, uninterrupted ? revision : previous.revision);
-    // If another writer committed in between, hold the old revision as the
-    // synchronization cursor. Retrying a newer local edit then fails safely on overlap.
-    this.observed.set(doc.id, { doc, revision: uninterrupted && next.revision === revision + 1 ? next.revision : previous.revision });
+    }, uninterrupted ? revision : previous.revision, receipts);
+    return {revision: next.revision, uninterrupted: uninterrupted && next.revision === revision + 1};
   }
 
   async rename(item: Summary, title: string) {

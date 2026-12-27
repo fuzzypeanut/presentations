@@ -197,6 +197,8 @@ try {
     await page.getByLabel('Presentation title').waitFor({timeout:30000}).catch(async error=>{ console.log((await page.locator('body').innerText()).slice(0,700)); throw error; });
     const open=Math.round(performance.now()-began);
     assert.equal(await page.getByLabel('Presentation title').inputValue(),'Large synthetic deck');
+    // The slide list scrolls; it must not stretch the page and move the open slide out of view.
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)<100);
     const old=await json(await get('?id='+id+'&part=chunk:'+asset+':0&at='+revision));
     assert.equal(old,bytes);
     const changed={id,operation:'save',requestId:randomUUID(),parts:[{key:'slide:perf-0',body:{...example,id:'perf-0',notes:'saved after measuring'}}]};

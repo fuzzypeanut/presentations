@@ -9,6 +9,7 @@ import { applyParagraphProps, orderRange } from '../model/text';
 import { isEmbeddedRaster, uid } from '../model/util';
 import { adapters, blobToDataUrl } from '../adapters/local';
 import { deserialize, pruneAssets, serialize } from '../model/serialize';
+import { transient } from '../native/services';
 import { FORMATS, formatForFile } from '../io/formats';
 import type { FidelityIssue } from '../adapters/interfaces';
 
@@ -541,6 +542,7 @@ export async function recoverCopy() {
 export function reloadPresentation() { fileHost?.open(ed.doc.id); }
 
 let saveTimer: ReturnType<typeof setTimeout> | null = null;
+let failedSaves = 0;
 
 export function cancelScheduledSave() {
   if (saveTimer) clearTimeout(saveTimer);
@@ -565,12 +567,17 @@ export async function saveNow() {
     await adapters().persistence.save(doc);
     if (ed.doc.id !== doc.id) return true;
     if (!fileHost) localStorage.setItem('fp-last-doc', doc.id);
+    failedSaves = 0;
     if (ed.version === version) ed.saveState = 'saved';
     return true;
   } catch (e) {
     if (ed.doc.id === original.id && ed.version === version) {
       console.error(e);
       ed.saveState = 'error';
+      if (fileHost && transient(e)) {
+        cancelScheduledSave();
+        saveTimer = setTimeout(saveNow, Math.min(15_000, 2000 * 2 ** failedSaves++));
+      }
     }
     return false;
   }

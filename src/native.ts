@@ -52,7 +52,8 @@ export function mount(target: HTMLElement, context: Context) {
     :scope { display:flex; flex-direction:column; min-inline-size:0; }
     :scope:not(.fp-presentations-editor) { background:var(--canvas); }
     :scope.fp-presentations-editor {
-      flex:1; min-block-size: min(30rem, calc(100dvh - 4rem));
+      /* A definite height: the slide list scrolls inside it instead of stretching the editor to the deck's length. */
+      flex:none; min-block-size: min(30rem, calc(100dvh - 4rem));
       block-size:calc(100dvh - 4rem); overflow:visible;
     }
   `);
