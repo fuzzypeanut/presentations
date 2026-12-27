@@ -61,5 +61,8 @@ try {
   assert.equal(await second.getByText(/Settings could not be loaded/).isVisible(),true);
   await mount(second, true, 'two');
   assert.notEqual(await read(second), "dark");
-  console.log('PASS migration once, cross-browser preferences, offline warning and cache isolation');
+  // Without a choice, the editor follows the workspace theme.
+  await second.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  assert.equal(await read(second), "dark");
+  console.log('PASS migration once, cross-browser preferences, offline warning and cache isolation, workspace theme');
 } finally { await browser.close(); }

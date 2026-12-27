@@ -85,7 +85,12 @@ export class Preferences {
           if (!entries.some(([name]) => this.locked(name))) consumed.push(key);
         } catch { /* Never send unreadable legacy preferences. */ }
       };
-      legacy('fp-ui-prefs', raw => JSON.parse(raw));
+      legacy('fp-ui-prefs', raw => {
+        const saved = JSON.parse(raw);
+        // Every save stored the default "light", which had no effect in the hosted editor. It is not a choice.
+        if (saved?.appTheme === 'light') delete saved.appTheme;
+        return saved;
+      });
       if (Object.keys(changes).length) await this.write(changes);
       for (const key of consumed) {
         try { localStorage.removeItem(key); } catch { /* Another load can retry this cleanup. */ }
@@ -96,14 +101,15 @@ export class Preferences {
     }
   }
 
-  private async write(changes: Record<string, unknown>) {
+  private async write(changes: Record<string, unknown>, defaults: Record<string, unknown> = {}) {
     const baseline = this.snapshot;
     if (!baseline) throw new Error('No settings snapshot');
     const values: Record<string, MapValue> = {};
     for (const [name, value] of Object.entries(changes)) {
       if (!valid(name, value) || this.locked(name)) continue;
       const key = prefix + fields[name];
-      if (this.values[key]?.value === value && Object.hasOwn(baseline.values, key)) continue;
+      // Send only what differs from the current value, so that defaults do not become stored choices.
+      if ((this.values[key]?.value ?? defaults[name]) === value) continue;
       values[key] = name === 'pageSetup' ? {value:String(value), locked:false} : value;
     }
     if (!Object.keys(values).length) return;
@@ -121,9 +127,9 @@ export class Preferences {
     this.remember();
   }
 
-  save(changes: Record<string, unknown>) {
+  save(changes: Record<string, unknown>, defaults: Record<string, unknown> = {}) {
     const copy = {...changes};
-    const next = this.queue.then(() => this.write(copy));
+    const next = this.queue.then(() => this.write(copy, defaults));
     this.queue = next.catch(() => {
       this.warn('Settings could not be saved. Reopen the editor to load the latest preferences.');
     });

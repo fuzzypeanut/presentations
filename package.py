@@ -55,8 +55,8 @@ manifest = {
     "settings": [
         {
             "id": "org.fuzzypeanut.presentations.grid",
-            "title": "Grid",
-            "description": "Grid in Presentations.",
+            "title": "Show grid",
+            "description": "Show the grid on the slide.",
             "levels": [
                 "personal"
             ],
@@ -64,8 +64,8 @@ manifest = {
         },
         {
             "id": "org.fuzzypeanut.presentations.snap-grid",
-            "title": "Snap grid",
-            "description": "Snap grid in Presentations.",
+            "title": "Snap to grid",
+            "description": "Align objects to the grid while moving or resizing them.",
             "levels": [
                 "personal"
             ],
@@ -74,7 +74,7 @@ manifest = {
         {
             "id": "org.fuzzypeanut.presentations.smart-guides",
             "title": "Smart guides",
-            "description": "Smart guides in Presentations.",
+            "description": "Show alignment guides next to other objects while moving them.",
             "levels": [
                 "personal"
             ],
@@ -83,7 +83,7 @@ manifest = {
         {
             "id": "org.fuzzypeanut.presentations.rulers",
             "title": "Rulers",
-            "description": "Rulers in Presentations.",
+            "description": "Show rulers beside the slide.",
             "levels": [
                 "personal"
             ],
@@ -92,7 +92,7 @@ manifest = {
         {
             "id": "org.fuzzypeanut.presentations.guides",
             "title": "Guides",
-            "description": "Guides in Presentations.",
+            "description": "Show the guides placed on the slide.",
             "levels": [
                 "personal"
             ],
@@ -100,8 +100,8 @@ manifest = {
         },
         {
             "id": "org.fuzzypeanut.presentations.notes",
-            "title": "Notes",
-            "description": "Notes in Presentations.",
+            "title": "Speaker notes",
+            "description": "Show the speaker notes below the slide.",
             "levels": [
                 "personal"
             ],
@@ -109,8 +109,8 @@ manifest = {
         },
         {
             "id": "org.fuzzypeanut.presentations.panel",
-            "title": "Panel",
-            "description": "Panel in Presentations.",
+            "title": "Format options",
+            "description": "Show the format options panel.",
             "levels": [
                 "personal"
             ],
@@ -118,8 +118,8 @@ manifest = {
         },
         {
             "id": "org.fuzzypeanut.presentations.app-theme",
-            "title": "App theme",
-            "description": "App theme in Presentations.",
+            "title": "Editor theme",
+            "description": 'Use a light or dark editor, or "system" to follow the workspace theme.',
             "levels": [
                 "personal"
             ],
@@ -133,7 +133,7 @@ manifest = {
         {
             "id": "org.fuzzypeanut.presentations.grid-size",
             "title": "Grid size",
-            "description": "Grid size in Presentations.",
+            "description": "Grid spacing in slide units, from 1 to 1000.",
             "levels": [
                 "personal"
             ],
@@ -141,8 +141,8 @@ manifest = {
         },
         {
             "id": "org.fuzzypeanut.presentations.notes-height",
-            "title": "Notes height",
-            "description": "Notes height in Presentations.",
+            "title": "Speaker notes height",
+            "description": "Height of the speaker notes in pixels, from 48 to 8192.",
             "levels": [
                 "personal"
             ],

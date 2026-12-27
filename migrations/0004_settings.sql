@@ -26,3 +26,11 @@ CREATE TABLE editor_setting_audit (
     operation text NOT NULL CHECK (operation IN ('personal','server','organization','diagnosis')),
     occurred_at timestamptz NOT NULL DEFAULT clock_timestamp()
 );
+-- The settings audit is append-only for the runtime role, which is named as in 0001_decks.sql.
+DO $$
+DECLARE
+    runtime name := coalesce((SELECT rolname FROM pg_roles WHERE rolname = current_database() || '_r'),
+                             current_database() || '_runtime');
+BEGIN
+    EXECUTE format('REVOKE UPDATE, DELETE ON editor_setting_audit FROM %I', runtime);
+END $$;

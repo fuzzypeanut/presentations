@@ -50,12 +50,14 @@ docker restart "$project-presentations" >/dev/null
 fixture persisted
 # A successful diagnosis writes one content-free receipt. Denials add none.
 compose exec -T postgres sh -ec 'export PGUSER=postgres PGPASSWORD="$(cat /run/fp/admin-password)"
-    psql -X -v ON_ERROR_STOP=1 -d fp_presentations -At' <<'SQL' | grep -Fx '1|1'
+    psql -X -v ON_ERROR_STOP=1 -d fp_presentations -At' <<'SQL' | grep -Fx '1|1|t'
 SELECT count(*), count(*) FILTER (WHERE actor='bffffa2f-48e8-4113-9d7c-d0c24c34b64e'
-    AND subject=actor AND organization='org-first' AND occurred_at IS NOT NULL)
+    AND subject=actor AND organization='org-first' AND occurred_at IS NOT NULL),
+    has_table_privilege('fp_presentations_r', 'editor_setting_audit', 'INSERT')
+    AND NOT has_table_privilege('fp_presentations_r', 'editor_setting_audit', 'UPDATE, DELETE')
 FROM editor_setting_audit WHERE operation='diagnosis';
 SQL
-echo "PASS only the authorized diagnosis recorded its actor, subject, organization and time"
+echo "PASS only the authorized diagnosis recorded its actor, subject, organization and time, in an append-only table"
 
 # Validate only the synthetic settings transcript. Keep service keys out of this container.
 docker run --rm -i -v "$tests/manifest-requirements.lock:/requirements.lock:ro" \
