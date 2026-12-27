@@ -5,7 +5,9 @@ import { homedir } from 'node:os';
 
 /**
  * Browser tests run against the built app in dist/. No web server is started:
- * requests to http://fp.test/ are answered from dist/ by a route handler (see e2e/fixtures.ts).
+ * requests to https://fp.test/ are answered from dist/ by a route handler (see e2e/fixtures.ts).
+ * The origin is HTTPS, like the hosted product: the slideshow needs crypto.randomUUID, which browsers
+ * provide only on secure origins.
  * Set CHROMIUM_PATH to use a specific Chromium; otherwise a cached Playwright Chromium is used.
  */
 function findChromium(): string | undefined {
@@ -27,9 +29,9 @@ export default defineConfig({
   timeout: 60_000,
   fullyParallel: true,
   workers: 4,
-  reporter: [['list']],
+  reporter: [['list'], ['./e2e/skipped-reporter.ts']],
   use: {
-    baseURL: 'http://fp.test/',
+    baseURL: 'https://fp.test/',
     viewport: { width: 1440, height: 900 },
     launchOptions: { executablePath: findChromium() },
     acceptDownloads: true,
