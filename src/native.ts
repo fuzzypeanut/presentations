@@ -1,3 +1,4 @@
+import {Preferences} from './preferences';
 import { mount as mountComponent, unmount } from 'svelte';
 import App from './App.svelte';
 import Library from './native/Library.svelte';
@@ -34,7 +35,7 @@ interface Context {
   request: Request;
 }
 
-export function mount(target: HTMLElement, context: Context) {
+export async function mount(target: HTMLElement, context: Context) {
   const document = target.ownerDocument;
   const base = '/apps/' + encodeURIComponent(context.organization) + '/org.fuzzypeanut.presentations';
   const route = /^\/presentation\/([0-9a-f-]{36})$/i.exec(context.location.split('?')[0]);
@@ -58,11 +59,19 @@ export function mount(target: HTMLElement, context: Context) {
     }
   `);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, styles];
-  const syncTheme = () => { root.dataset.theme = document.documentElement.dataset.theme ?? 'light'; };
+  let selected = '';
+  const syncTheme = () => { root.dataset.theme = selected || document.documentElement.dataset.theme || 'light'; };
   const observer = new MutationObserver(syncTheme);
   syncTheme();
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
   target.append(root);
+  const preferences = new Preferences((path, options) => context.request(path, options), context.organization, context.user.actorId, target);
+  await preferences.load();
+  const theme = (value: string) => {
+    selected = value === 'system' ? '' : value;
+    syncTheme();
+  };
+  ed.configurePreferences(preferences, theme);
 
   const navigate = (next: string) => context.navigate(next);
   const service = new HostedPresentations((path, options) => context.request(path, options), context.organization, context.user.actorId);
@@ -73,11 +82,13 @@ export function mount(target: HTMLElement, context: Context) {
     library: () => navigate('/'),
   });
   function dispose() {
+    ed.configurePreferences(undefined);
     configureFileHost(undefined);
     if (route) ed.replaceDoc(createPresentation());
     configureAdapters(createLocalAdapters());
     observer.disconnect();
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== styles);
+    preferences.dispose();
     root.remove();
   }
   try {

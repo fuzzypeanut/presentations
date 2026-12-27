@@ -1,3 +1,4 @@
+mod settings;
 mod audit;
 mod decks;
 mod delta;
@@ -83,7 +84,7 @@ async fn actor(app: &App, headers: &HeaderMap) -> Result<Claims, Fault> {
     Ok(who)
 }
 
-async fn checked_actor(app: &App, headers: &HeaderMap) -> Result<Claims, Fault> {
+fn unverified_claims(app: &App, headers: &HeaderMap) -> Result<Claims, Fault> {
     let mut auth = headers.get_all(header::AUTHORIZATION).iter();
     let token = auth.next().and_then(|value| value.to_str().ok())
         .and_then(|value| value.strip_prefix("Bearer ")).filter(|value| value.len() <= 4096)
@@ -95,10 +96,16 @@ async fn checked_actor(app: &App, headers: &HeaderMap) -> Result<Claims, Fault> 
         .ok_or(UNAUTHORIZED)?;
     let bytes = URL_SAFE_NO_PAD.decode(claims).map_err(|_| UNAUTHORIZED)?;
     let mut claims: Claims = serde_json::from_slice(&bytes).map_err(|_| UNAUTHORIZED)?;
-    claims.delegation = token.to_owned();
     if app.organization != claims.organization_id {
         return Err(DENIED);
     }
+    claims.delegation = token.to_owned();
+    Ok(claims)
+}
+
+async fn checked_actor(app: &App, headers: &HeaderMap) -> Result<Claims, Fault> {
+    let claims = unverified_claims(app, headers)?;
+    let token = &claims.delegation;
     let resource = ResourceReference {
         organization_id: claims.organization_id.clone(),
         owner: PLUGIN.into(),
@@ -180,6 +187,8 @@ async fn main() -> Result<()> {
         .route("/api/v1/plugins/org.fuzzypeanut.presentations/decks/{id}/recipients",
             axum::routing::post(sharing::search).layer(DefaultBodyLimit::max(4096)))
         .route(PATH, any(decks::serve))
+        .route("/api/v1/plugins/org.fuzzypeanut.presentations/settings/{level}", axum::routing::get(settings::get).put(settings::put).layer(DefaultBodyLimit::max(16384)))
+        .route("/api/v1/plugins/org.fuzzypeanut.presentations/settings/diagnosis/{member}", axum::routing::get(settings::diagnose).layer(DefaultBodyLimit::max(1024)))
         .route("/health", axum::routing::get(health))
         .route("/.well-known/fp/readiness", axum::routing::post(readiness))
         .layer(DefaultBodyLimit::max(MAX_CONTENT + 4096))

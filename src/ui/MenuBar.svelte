@@ -15,8 +15,7 @@
     void ed.version;
     void ed.selection;
     void ed.ui;
-    const entries = openId ? (menus.find((m) => m.id === openId)?.items() ?? []) : [];
-    return hosted ? entries.filter(item => item.label !== 'App theme') : entries;
+    return openId ? (menus.find((m) => m.id === openId)?.items() ?? []) : [];
   });
 
   function open(id: string, el: HTMLElement) {
