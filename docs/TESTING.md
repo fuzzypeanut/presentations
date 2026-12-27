@@ -19,7 +19,12 @@ There are 34 tests in four files.
 
 ## Browser tests (`npm run test:e2e`, Playwright + Chromium)
 
-There are 26 tests against the built app.
+`bash tests/e2e.sh` builds the app and runs these tests in the pinned Playwright container, as CI does.
+There are 29 tests against the built app. Three are skipped by default, and the output gives the reason: two need
+files made with LibreOffice Impress (`FP_OFFICE_FIXTURES`), and the screenshot gallery runs on demand (`SCREENS=1`).
+
+The tests use an HTTPS origin, like the hosted product. Browsers provide `crypto.randomUUID` only on HTTPS or
+localhost, so the slideshow does not start in a standalone editor served over plain HTTP from another host.
 
 - **`e2e/slides.spec.ts`**
   - Add, duplicate, delete, reorder (keyboard and drag), skip, undo and redo.
