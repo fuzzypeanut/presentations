@@ -123,6 +123,33 @@ describe('hosted collaboration', () => {
     expect([nameOf(stored, 0, 0), nameOf(stored, 0, 1)]).toEqual(['Ana 2', 'Ben']);
   });
 
+  it('does not let a restored draft undo a change that the editor has not received', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    let doc = rename(mine, 0, 0, 'Ana 1');
+    await ana.save(doc);
+    expect(ana.draftRevision(id)).toBe(server.revision);
+    await ben.save(rename(theirs, 0, 1, 'Ben'));
+    // Both saves happen while the member keeps typing, so the editor never receives Ben's change.
+    await ana.save(doc = rename(doc, 0, 0, 'Ana 2'));
+    await ana.save(doc = rename(doc, 0, 0, 'Ana 3'));
+    const draft = { revision: ana.draftRevision(id), content: rename(doc, 0, 0, 'Ana 4') };
+    // The page reloads. The editor restores a draft only at the revision that it was made from.
+    const reloaded = new HostedPresentations(server.request, 'household', 'ana');
+    await reloaded.load(id);
+    if (draft.revision === reloaded.revision(id)) await reloaded.save(draft.content);
+    expect(nameOf(await latest(server, id), 0, 1)).toBe('Ben');
+    const update = await ana.live(id, { slideId: doc.slides[0].id, objectIds: [] });
+    await ana.refresh(id, update.revision, update.parts, update.reset, () => true);
+    expect(ana.draftRevision(id)).toBe(server.revision);
+  });
+
+  it('refuses to delete the last two slides from two sides', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    await ben.save({ ...theirs, slides: [theirs.slides[0]] });
+    await expect(ana.save({ ...mine, slides: [mine.slides[1]] })).rejects.toMatchObject({ status: 412 });
+    expect((await latest(server, id)).slides).toHaveLength(1);
+  });
+
   it('adds an object to a slide that a member changed at the same time', async () => {
     const { server, id, ana, ben, mine, theirs } = await shared();
     await ben.save(rename(theirs, 0, 1, 'Ben'));

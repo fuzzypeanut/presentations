@@ -172,7 +172,7 @@
       ed.saveState = 'saved';
       disposeChanges = ed.onChange((_patches, snapshot) => {
         if (ed.readOnly) return;
-        const revision = service.revision(hostedId);
+        const revision = service.draftRevision(hostedId);
         if (revision !== undefined) journal?.remember(() => ({revision, content: snapshot}));
         A.scheduleSave();
       });

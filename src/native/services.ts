@@ -37,6 +37,8 @@ interface Observed {
   seen: Presentation;
   /** The revision of this editor's save when it was committed after a member's change, so `doc` is older than it. */
   behind?: number;
+  /** `doc` has a member's change that the editor has not received. */
+  ahead?: boolean;
 }
 type Receipt = { body: string; revision?: number };
 /** A save whose result is not yet known. Sending it again with the same receipts applies it at most once. */
@@ -198,6 +200,12 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
 
   revision(id: string) { return this.observed.get(id)?.revision; }
 
+  /** The revision that a local draft of the editor's copy can replace, or 0 when that would undo a member's change. */
+  draftRevision(id: string) {
+    const observed = this.observed.get(id);
+    return observed && (observed.ahead || observed.behind ? 0 : observed.revision);
+  }
+
   async live(id: string, selection: Selection) {
     this.selections.set(id, selection);
     const revision = this.revision(id);
@@ -234,7 +242,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     const update = await this.live(id, this.selections.get(id) ?? {slideId: previous.seen.slides[0].id, objectIds: []});
     if (update.revision <= previous.revision) return false;
     const doc = await this.stored(id, previous.doc, update.revision, update.parts, update.reset);
-    this.observed.set(id, {doc, revision: update.revision, seen: previous.seen});
+    this.observed.set(id, {doc, revision: update.revision, seen: previous.seen, ahead: true});
     return true;
   }
 
@@ -302,7 +310,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     this.attempts.set(doc.id, attempt);
     try {
       const {revision, uninterrupted} = await this.send(merged, from, receipts);
-      this.observed.set(doc.id, uninterrupted ? {revision, doc: merged, seen: doc}
+      this.observed.set(doc.id, uninterrupted ? {revision, doc: merged, seen: doc, ahead: from.ahead}
         // Another writer committed in between. Keep the old revision as the synchronization cursor.
         : {revision: from.revision, doc: from.doc, seen: doc, behind: revision});
       this.attempts.delete(doc.id);

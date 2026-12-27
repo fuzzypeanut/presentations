@@ -72,9 +72,12 @@ export function mergePresentations(base: Presentation, mine: Presentation, their
   for (const id of Object.keys(assets)) {
     if (mine.assets[id] && theirs.assets[id]) assets[id] = pick(base.assets[id], mine.assets[id], theirs.assets[id]);
   }
+  const slides = mergeList(base.slides, mine.slides, theirs.slides, mergeSlide, (a, b) => a === b || same(normal(a), normal(b)));
+  // Each side kept a slide that the other deleted.
+  if (!slides.length) throw conflict();
   return {
     ...pickAll(base, mine, theirs, ['slides', 'assets', 'meta']),
-    slides: mergeList(base.slides, mine.slides, theirs.slides, mergeSlide, (a, b) => a === b || same(normal(a), normal(b))),
+    slides,
     assets,
   };
 }
