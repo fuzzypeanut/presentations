@@ -30,7 +30,7 @@ The owner decided on 2026-12-12 that Documents, Spreadsheets and Presentations k
 | Dependency vulnerability advisories | Complete review of the pinned dependency graph using an approved advisory process. External metadata submission remains subject to approval. |
 | PowerPoint and Impress fidelity | Qualify imported and exported files with the actual products across the documented subsets. |
 | Public redistribution | Verify the adopted source license and shipped binary, dependency and font notices before public distribution. |
-| Cross-window presenter synchronization | Exercise authenticated presenter and audience windows, reconnect and session expiry through the native Shell. |
+| Cross-window presenter synchronization | Passed on Compose through the native Shell on 2026-12-28 ([record](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/verification-prd-0061-application.md)). Restricted K3s, and a run with the merged and pinned release, remain. |
 | Accessibility | Complete keyboard, assistive technology and contrast qualification across editor and playback. |
 | Sustained enterprise performance | Measure concurrent editing and opening, representative rich decks, long-running storage growth and recovery. |
 | Production release | Complete the applicable recovery, security and release gates. |

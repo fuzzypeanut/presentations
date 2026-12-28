@@ -21,13 +21,15 @@
   import StatusBar from './ui/StatusBar.svelte';
   import Slideshow from './show/Slideshow.svelte';
   import PreviewOverlay from './show/PreviewOverlay.svelte';
+  import { savedShow, saveShow } from './show/session';
 
   import ReviewPanel from './native/ReviewPanel.svelte';
   import { untilAvailable } from './native/availability';
   import type { LocalDraftJournal, RecoveredDraft } from './native/drafts';
   import type { HostedPresentations, Peer, Role } from './native/services';
 
-  let { hostedId, service, audienceMode = false }: { hostedId?: string; service?: HostedPresentations; audienceMode?: boolean } = $props();
+  let { hostedId, service, audienceMode = false, reloaded = false }:
+    { hostedId?: string; service?: HostedPresentations; audienceMode?: boolean; reloaded?: boolean } = $props();
   let role = $state<Role>('viewer');
   let peers = $state<Peer[]>([]);
   let panel = $state<'sharing' | 'comments' | 'history' | null>(null);
@@ -83,6 +85,7 @@
         panel = null;
         disposeChanges?.();
         ed.presenting = null;
+        saveShow(id);
         ed.replaceDoc(createPresentation());
         ed.saveState = 'saved';
         return;
@@ -90,6 +93,23 @@
       disconnected = true;
     }
     if (active) syncTimer = setTimeout(() => void synchronize(id, client), 1100);
+  }
+
+  /** The audience window checks its own access and reads members' changes, whatever the presenter window does. */
+  async function follow(id: string, client: HostedPresentations) {
+    try {
+      const update = await client.live(id);
+      const doc = active && await client.refresh(id, update.revision, update.parts, update.reset, () => active);
+      if (doc) audienceDoc = doc;
+    } catch (failure) {
+      const status = (failure as {status?: number})?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        audienceDoc = null;
+        audienceError = 'Access to this presentation has ended.';
+        return;
+      }
+    }
+    if (active) syncTimer = setTimeout(() => void follow(id, client), 1100);
   }
 
   async function prepareDraft(id: string, client: HostedPresentations) {
@@ -179,16 +199,24 @@
   async function boot() {
     if (audience) {
       const id = hostedId ?? params.get('doc');
-      const doc = id ? await adapters().persistence.load(id) : null;
+      // The window may have been opened or reloaded while the service is away.
+      const doc = id ? await untilAvailable(() => adapters().persistence.load(id), () => active) : null;
+      if (!active) return;
       if (doc) audienceDoc = doc;
       else audienceError = 'The presentation could not be found in this browser.';
       ready = true;
+      if (doc && hostedId && service) void follow(hostedId, service);
       return;
     }
     if (hostedId && service) {
       const [id, client] = [hostedId, service];
       // The page may have been reloaded because the service is away. Keep loading until it is back.
-      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active);
+      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active)
+        .catch(refusal => {
+          // Only a refusal ends the show. A second reload of the page also stops these requests, and then it goes on.
+          if ([401, 403, 404].includes(refusal?.status)) saveShow(id);
+          throw refusal;
+        });
       if (!active) return;
       if (!doc) throw new Error('Presentation unavailable.');
       ed.replaceDoc(doc);
@@ -202,6 +230,8 @@
         A.scheduleSave();
       });
       ready = true;
+      if (!reloaded) saveShow(id); // The member left that show and opened the presentation again.
+      else if (savedShow(id)) ed.presenting = { mode: 'presenter', index: 0, resume: true };
       if (!ed.readOnly) void prepareDraft(hostedId, service);
       void synchronize(hostedId, service);
       return;
@@ -282,8 +312,8 @@
 {#if audience}
   {#if audienceDoc}
     <Slideshow doc={audienceDoc} mode="show" follower onexit={() => window.close()} />
-  {:else if ready}
-    <div class="boot">{audienceError}</div>
+  {:else}
+    <div class="boot" role={audienceError ? 'alert' : 'status'}>{audienceError || 'Loading presentation…'}</div>
   {/if}
 {:else if restricted}
   <p role="alert">Access to this presentation has ended.</p>
@@ -350,7 +380,7 @@
     <Overlays />
   </div>
   {#if ed.presenting}
-    <Slideshow doc={ed.doc} mode={ed.presenting.mode} startSlideId={showStart} onexit={endShow} />
+    <Slideshow doc={ed.doc} mode={ed.presenting.mode} startSlideId={showStart} resume={ed.presenting.resume} onexit={endShow} />
   {/if}
   <PrintView />
 {/if}

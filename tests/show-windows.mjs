@@ -1,0 +1,401 @@
+// Presenter and audience windows of the native bundle, with the workspace and the service simulated (platform PRD 0061).
+// Each case runs even when an earlier one fails, so that one run shows every defect.
+import assert from 'node:assert/strict';
+import {randomUUID} from 'node:crypto';
+import {chromium} from 'playwright-core';
+
+const limit = 5000; // the platform's revocation limit, PRD 0002
+const origin = 'https://fixture.test';
+const plugin = 'org.fuzzypeanut.presentations';
+const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM, args:['--no-sandbox']});
+const refusal = status => ({refused:status});
+
+/** The service's presentation. It lives outside the pages, as the real one does. */
+class Service {
+  revision = 1;
+  parts = new Map();
+  writes = [];
+  status = 0;
+  set(changes) {
+    this.revision++;
+    for (const [key, value] of Object.entries(changes)) this.parts.set(key, [...this.parts.get(key) ?? [], [this.revision, value]]);
+  }
+  value(key, at = this.revision) { return this.parts.get(key)?.filter(([revision]) => revision <= at).at(-1)?.[1]; }
+  answer(path, method, body) {
+    if (path === '/settings/effective') return {values:{}};
+    if (path.startsWith('/settings/')) return {revision:0, values:{}};
+    if (this.silent) return new Promise(() => {});
+    if (this.status) return refusal(this.status);
+    const query = new URLSearchParams(path.split('?')[1]);
+    const input = body && JSON.parse(body);
+    if (method === 'POST' && !query.has('sync')) {
+      this.writes.push(input);
+      if (input.operation === 'create') {
+        this.id = input.id;
+        for (const {key, body:value} of input.parts) this.parts.set(key, [[1, value]]);
+      } else this.set(Object.fromEntries(input.parts.map(part => [part.key, part.body ?? {...this.value(part.key),
+        elements:this.value(part.key).elements.map(element => part.objects.find(object => object.id === element.id)?.value ?? element)}])));
+      return {id:this.id, revision:this.revision};
+    }
+    if (query.has('part')) return this.value(query.get('part'), Number(query.get('at')));
+    if (query.has('sync')) {
+      const at = Number(query.get('at') ?? this.revision);
+      return {revision:this.revision, role:'owner', peers:[], reset:false,
+        parts:[...this.parts].filter(([, values]) => values.some(([revision]) => revision > at)).map(([key]) => key)};
+    }
+    if (query.has('draftKey')) return {key:'A'.repeat(43)};
+    if (query.has('id')) return {id:this.id, revision:this.revision, title:'Example', role:'owner', starred:false, updatedAt:'2026-01-01T00:00:00Z'};
+    return {items:[], next:null};
+  }
+}
+
+// The simulated workspace mounts the application for the address of the window, as the Shell does. `enter` is a member's
+// navigation inside the workspace, which does not load the page again. Other applications are empty pages.
+const shell = `<main></main><script type="module">
+  import {mount} from '/main.js';
+  // Before the Shell reloads the page it stops the application's requests and then closes it.
+  let stop;
+  const stopped = new Promise((_, reject) => { stop = () => reject(new DOMException('Application closed', 'AbortError')); });
+  stopped.catch(() => {});
+  window.leave = async () => { stop(); await window.instance.unmount(); };
+  const open = async () => {
+  const [, , organization, application, ...rest] = location.pathname.split('/');
+  window.instance = application === '${plugin}' && await mount(document.querySelector('main'), {
+    organization, location:'/' + rest.join('/') + location.search, user:{actorId:'one'}, navigate:() => false,
+    async request(path, options) {
+      const answer = await Promise.race([window.service(path, options?.method ?? 'GET', options?.body ?? null), stopped]);
+      if (answer?.refused) throw Object.assign(new Error('refused'), {status:answer.refused});
+      return answer;
+    },
+  });
+  };
+  window.enter = async path => {
+    await window.instance?.unmount?.();
+    history.pushState(null, '', path);
+    await open();
+  };
+  await open();
+</script>`;
+
+async function member(service) {
+  const context = await browser.newContext({viewport:{width:1280, height:800}, reducedMotion:'reduce'});
+  await context.route(origin + '/**', route => route.request().url().endsWith('/main.js')
+    ? route.fulfill({path:'/dist/main.js', contentType:'text/javascript'})
+    : route.fulfill({contentType:'text/html', body:shell}));
+  await context.exposeFunction('service', (path, method, body) => service.answer(path, method, body));
+  // Records every synchronization message that this window sends or receives.
+  await context.addInitScript(() => {
+    window.messages = [];
+    window.channels = [];
+    window.BroadcastChannel = class extends BroadcastChannel {
+      constructor(name) {
+        super(name);
+        window.channels.push(this);
+        this.addEventListener('message', event => window.messages.push({name, data:event.data}));
+      }
+      postMessage(data) { window.messages.push({name:this.name, data, sent:true}); super.postMessage(data); }
+    };
+  });
+  return context;
+}
+const address = id => `${origin}/apps/example/${plugin}/presentation/${id}`;
+const shape = (id, text) => ({id, x:100, y:100, w:300, h:80, rotation:0, opacity:1, type:'shape', shape:'rect', fill:'#1a73e8',
+  stroke:{color:null, width:1, dash:'solid'}, text:{paragraphs:[{runs:[{text}]}], vAlign:'top', insets:[8, 10, 8, 10], autofit:'none',
+    wrap:true, defaults:{size:18, color:'#ffffff', font:'theme:body'}}});
+const fade = (id, elementId) => ({id, elementId, effect:'fade', trigger:'click', duration:200, delay:0});
+
+/** One, Two (two animations), Skipped (hidden), Four and Five. */
+async function presentation() {
+  const service = new Service();
+  const context = await member(service);
+  const page = await context.newPage();
+  await page.goto(`${origin}/apps/example/${plugin}/`);
+  await page.getByRole('button', {name:/^(New|Blank) presentation$/}).first().click();
+  while (!service.id) await page.waitForTimeout(50);
+  await context.close();
+  const meta = service.value('meta');
+  const blank = {...service.value('slide:' + meta.slideIds[0]), notes:'', elements:[], animations:[]};
+  const slides = [
+    {...blank, id:'one', elements:[shape('text-one', 'Content one')], notes:'Notes one'},
+    {...blank, id:'two', elements:[shape('text-two', 'Content two'), {...shape('step-a', 'Step A'), y:220}, {...shape('step-b', 'Step B'), y:340}],
+      transition:{type:'fade', duration:200}, animations:[fade('a', 'step-a'), fade('b', 'step-b')]},
+    {...blank, id:'skipped', hidden:true, elements:[shape('text-skipped', 'Skipped')]},
+    {...blank, id:'four', elements:[shape('text-four', 'Content four')]},
+    {...blank, id:'five', elements:[shape('text-five', 'Content five')]},
+  ];
+  service.set({meta:{...meta, slideIds:slides.map(slide => slide.id)}, ...Object.fromEntries(slides.map(slide => ['slide:' + slide.id, slide]))});
+  service.writes = [];
+  return service;
+}
+const state = page => page.evaluate(() => {
+  const slide = document.querySelector('[data-testid=show-slide]');
+  const blank = document.querySelector('.fp-presentations .blank');
+  const seen = [...slide?.querySelectorAll('[data-eid]') ?? []].filter(item => item.checkVisibility({visibilityProperty:true, opacityProperty:true}));
+  return {slide:slide?.dataset.slideId ?? null, elements:seen.map(item => item.dataset.eid).sort(),
+    blank:blank ? blank.classList.contains('white') ? 'white' : 'black' : null,
+    ended:!!document.querySelector('.fp-presentations .end')};
+});
+async function eventually(check, what, timeout = 3000) {
+  const deadline = Date.now() + timeout;
+  let failure;
+  do {
+    try { return await check(); } catch (error) { failure = error; }
+    await new Promise(resolve => setTimeout(resolve, 50));
+  } while (Date.now() < deadline);
+  throw new Error(what + ': ' + failure.message.split('\n').slice(0, 12).join(' '));
+}
+const at = (slide, elements, other = {}) => ({slide, elements, blank:null, ended:false, ...other});
+const one = at('one', ['text-one']), two = at('two', ['text-two']), four = at('four', ['text-four']), five = at('five', ['text-five']);
+const windows = (pages, expected, what) => eventually(async () => {
+  for (const page of pages) assert.deepEqual(await state(page), expected, page === pages[0] ? 'presenter' : 'audience');
+}, what);
+
+async function present(page) {
+  await page.locator('[data-testid=app][data-ready=true]').waitFor();
+  await page.getByRole('button', {name:'More presentation options'}).click();
+  await page.locator('.present-pop').getByText('Presenter view').click();
+  await page.locator('.show.presenter').waitFor();
+}
+async function openAudience(presenter) {
+  const opened = presenter.waitForEvent('popup');
+  await presenter.getByTestId('open-audience').click();
+  const audience = await opened;
+  await audience.getByTestId('show-slide').waitFor();
+  return audience;
+}
+async function show() {
+  const service = await presentation();
+  const context = await member(service);
+  const presenter = await context.newPage();
+  await presenter.goto(address(service.id));
+  await present(presenter);
+  const audience = await openAudience(presenter);
+  const pair = [presenter, audience];
+  await windows(pair, one, 'both windows open on the first slide');
+  return {service, context, presenter, audience, pair, next:() => presenter.getByTestId('presenter-next').click(),
+    previous:() => presenter.getByTestId('presenter-prev').click()};
+}
+const jump = (presenter, slide) => presenter.getByRole('button', {name:'Go to slide ' + slide, exact:true}).click();
+const uninvited = async page => {
+  await page.locator('[data-testid=app][data-ready=true]').waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('.show').count(), 0, 'the presenter view opened by itself');
+};
+const closed = pages => Promise.all(pages.map(page => eventually(async () => {
+  if (page.isClosed()) return;
+  assert.ok(!(await page.locator('body').innerText()).includes('Content'));
+  assert.equal(await page.locator('.fp-presentations [data-eid]').count(), 0);
+}, 'protected content is gone', limit)));
+
+const cases = {
+  async 'S1 next, previous, jump, animation steps, a skipped slide and the end'() {
+    const {presenter, pair, next, previous} = await show();
+    await next(); await windows(pair, two, 'next');
+    await next(); await windows(pair, at('two', ['step-a', 'text-two']), 'first animation step');
+    await next(); await windows(pair, at('two', ['step-a', 'step-b', 'text-two']), 'second animation step');
+    await previous(); await windows(pair, at('two', ['step-a', 'text-two']), 'a step back');
+    await next(); await next(); await windows(pair, four, 'the skipped slide is passed');
+    await previous(); await windows(pair, at('two', ['step-a', 'step-b', 'text-two']), 'previous');
+    await jump(presenter, 5); await windows(pair, five, 'jump');
+    await next(); await windows(pair, {...five, ended:true}, 'end');
+    await previous(); await windows(pair, five, 'back from the end');
+  },
+  async 'S2 black and white screen from either window'() {
+    const {presenter, audience, pair, next} = await show();
+    await presenter.getByRole('button', {name:'Black screen'}).click(); await windows(pair, {...one, blank:'black'}, 'black');
+    await presenter.getByRole('button', {name:'Unblank'}).click(); await windows(pair, one, 'unblank');
+    await audience.keyboard.press('w'); await windows(pair, {...one, blank:'white'}, 'white from the audience window');
+    await audience.keyboard.press('ArrowRight'); await windows(pair, one, 'a key in the audience window ends the white screen');
+    await next(); await windows(pair, two, 'next');
+  },
+  async 'S3 the audience window controls the show with the presenter window'() {
+    const {audience, pair} = await show();
+    await audience.keyboard.press('ArrowRight'); await windows(pair, two, 'next');
+    await audience.keyboard.press('ArrowLeft'); await windows(pair, one, 'previous');
+    await audience.keyboard.press('5'); await audience.keyboard.press('Enter'); await windows(pair, five, 'slide number');
+    await audience.keyboard.press('Home'); await windows(pair, one, 'first slide');
+  },
+  async 'S4 a reloaded or reopened audience window takes the current slide, step and black screen'() {
+    const {presenter, audience, next} = await show();
+    await next(); await next();
+    await presenter.getByRole('button', {name:'Black screen'}).click();
+    const expected = at('two', ['step-a', 'text-two'], {blank:'black'});
+    await windows([presenter, audience], expected, 'before the reload');
+    await audience.reload(); await windows([presenter, audience], expected, 'after the reload');
+    await audience.close();
+    const again = await openAudience(presenter);
+    await windows([presenter, again], expected, 'after reopening');
+    await presenter.getByRole('button', {name:'Unblank'}).click(); await jump(presenter, 4);
+    await windows([presenter, again], four, 'after unblanking');
+  },
+  async 'S5 a reloaded presenter window continues its show with the open audience window'() {
+    const {presenter, audience, pair, next} = await show();
+    await next(); await next();
+    await presenter.getByRole('button', {name:'Black screen'}).click();
+    const expected = at('two', ['step-a', 'text-two'], {blank:'black'});
+    await windows(pair, expected, 'before the reload');
+    await presenter.reload();
+    await presenter.locator('.show.presenter').waitFor();
+    await windows(pair, expected, 'after the reload');
+    await presenter.getByRole('button', {name:'Unblank'}).click();
+    await next(); await windows(pair, at('two', ['step-a', 'step-b', 'text-two']), 'next');
+    await presenter.getByTestId('show-exit').click();
+    await eventually(async () => assert.ok(audience.isClosed()), 'the end closes the audience window');
+    await presenter.reload();
+    await presenter.locator('[data-testid=app][data-ready=true]').waitFor();
+    await presenter.waitForTimeout(300);
+    assert.equal(await presenter.locator('.show').count(), 0, 'an ended show started again');
+  },
+  async 'S6 the show continues in both windows while the service is away'() {
+    const {service, presenter, pair, next} = await show();
+    service.status = 503;
+    await next(); await windows(pair, two, 'next without the service');
+    await presenter.waitForTimeout(limit + 1500);
+    await next(); await windows(pair, at('two', ['step-a', 'text-two']), 'a step without the service');
+    await jump(presenter, 5); await windows(pair, five, 'jump without the service');
+    service.status = 0;
+    await presenter.waitForTimeout(2500);
+    await jump(presenter, 4); await windows(pair, four, 'after the service returned');
+  },
+  async 'S7 an audience window opened while the service is away starts when it returns'() {
+    const {service, presenter, audience, next} = await show();
+    await next();
+    service.status = 503;
+    await audience.reload();
+    await audience.waitForTimeout(1500);
+    service.status = 0;
+    await audience.getByTestId('show-slide').waitFor({timeout:limit});
+    await windows([presenter, audience], two, 'after the service returned');
+  },
+  async 'S8 both windows drop the content within five seconds when access ends'() {
+    for (const status of [401, 403, 404]) {
+      const {service, pair, context} = await show();
+      service.status = status;
+      const start = Date.now();
+      await closed(pair);
+      console.log('MEASURE status ' + status + ': both windows without content after ' + (Date.now() - start) + ' ms');
+      await context.close();
+    }
+  },
+  async 'S9 a window that lost access cannot steer a show and nothing is written'() {
+    const {service, context, presenter, audience, next} = await show();
+    service.status = 403;
+    await closed([presenter, audience]);
+    service.status = 0;
+    const second = await context.newPage();
+    await second.goto(address(service.id));
+    await present(second);
+    if (!audience.isClosed()) await audience.keyboard.press('ArrowRight');
+    await second.waitForTimeout(500);
+    assert.deepEqual(await state(second), one);
+    await next().catch(() => {});
+    assert.deepEqual(await state(second), one);
+    assert.deepEqual(service.writes, []);
+  },
+  async 'S10 a slide that a member adds or changes during the show reaches both windows'() {
+    const {service, presenter, pair, next} = await show();
+    const meta = service.value('meta');
+    const added = {...service.value('slide:four'), id:'added', elements:[shape('text-added', 'Content added')]};
+    const changed = {...service.value('slide:one'), elements:[shape('text-one', 'Content one changed')]};
+    service.set({meta:{...meta, slideIds:['one', 'added', 'two', 'skipped', 'four', 'five']}, 'slide:added':added, 'slide:one':changed});
+    for (const page of pair) await page.getByTestId('show-slide').getByText('Content one changed').waitFor({timeout:limit});
+    await next(); await windows(pair, at('added', ['text-added']), 'the added slide');
+    await jump(presenter, 6); await windows(pair, five, 'a later slide');
+  },
+  async 'S11 messages carry no content and stay in the show, the member and the presentation'() {
+    const first = await show();
+    // The same member shows the presentation a second time, and another member has it open in another browser.
+    const second = await first.context.newPage();
+    await second.goto(address(first.service.id));
+    await present(second);
+    const other = await member(first.service);
+    const outsider = await other.newPage();
+    const name = await first.presenter.evaluate(() => window.messages[0].name);
+    await outsider.goto(first.audience.url());
+    await outsider.getByTestId('show-slide').waitFor();
+    await first.next(); await windows(first.pair, two, 'next');
+    await second.waitForTimeout(300);
+    assert.deepEqual(await state(second), one, 'the second show moved');
+    assert.deepEqual(await state(outsider), one, 'another browser received the show');
+    assert.deepEqual(await outsider.evaluate(() => window.messages.filter(message => !message.sent)), []);
+    assert.ok((await second.evaluate(() => window.messages)).every(message => message.name !== name));
+    for (const page of first.pair) {
+      assert.ok(!/Content|Notes|Example/.test(JSON.stringify(await page.evaluate(() => window.messages))), 'content in a message');
+    }
+    // Messages for another presentation, and malformed ones, change nothing.
+    await first.context.newPage().then(async page => {
+      await page.goto(`${origin}/apps/example/${plugin}/`);
+      await page.evaluate(([name, docId, other]) => {
+        const channel = new BroadcastChannel(name);
+        for (const data of [null, 7, 'end', {type:'nav', dir:1, docId:other}, {type:'end', docId:other}, {type:'state', docId:other, index:3, step:0, slideId:'five'},
+          {type:'state', docId, index:99, step:0, ended:false, slideId:'unknown'}, {type:'state', docId, slideId:'one', index:0, step:'x', ended:false},
+          {type:'state', docId, slideId:'one', index:0, step:-4, ended:false}, {type:'nav', docId, dir:'x'}, {type:'jump', docId, slideId:'unknown'},
+          {type:'blank', docId, value:'<b>'}]) channel.postMessage(data);
+      }, [name, first.service.id, randomUUID()]);
+    });
+    await first.presenter.waitForTimeout(300);
+    await windows(first.pair, two, 'after foreign messages');
+  },
+  async 'S12 a show whose access ended does not start again when access returns'() {
+    const {service, presenter, pair} = await show();
+    service.status = 403;
+    await closed(pair);
+    service.status = 0;
+    await presenter.reload();
+    await uninvited(presenter);
+    // Also when access ended while the page was being loaded again.
+    await present(presenter);
+    service.status = 404;
+    await presenter.reload();
+    await presenter.waitForTimeout(1500);
+    service.status = 0;
+    await presenter.reload();
+    await uninvited(presenter);
+  },
+  async 'S13 a show that the member left without Exit does not start again'() {
+    const {service, presenter} = await show();
+    const enter = path => presenter.evaluate(path => window.enter(path), path);
+    await enter('/apps/example/org.fuzzypeanut.mail/');
+    await presenter.reload();
+    await enter(address(service.id));
+    await uninvited(presenter);
+    await present(presenter);
+    await enter('/apps/example/org.fuzzypeanut.mail/');
+    await enter(address(service.id));
+    await uninvited(presenter);
+    await presenter.reload();
+    await uninvited(presenter);
+  },
+  async 'S14 the show returns when every slide was hidden and one is shown again'() {
+    const {service, presenter, pair} = await show();
+    await jump(presenter, 5); await windows(pair, five, 'the last slide');
+    const hide = (ids, hidden) => service.set(Object.fromEntries(ids.map(id => ['slide:' + id, {...service.value('slide:' + id), hidden}])));
+    hide(['one', 'two', 'four', 'five'], true);
+    await eventually(async () => { for (const page of pair) assert.equal((await state(page)).slide, null); }, 'no slide is left', limit);
+    hide(['one'], false);
+    await eventually(async () => { for (const page of pair) assert.deepEqual(await state(page), one); }, 'the slide that is shown again', limit);
+  },
+  async 'S15 the show continues when the page is reloaded again while the presentation is loading'() {
+    const {service, presenter, pair, next} = await show();
+    await next(); await windows(pair, two, 'before the reloads');
+    service.silent = true;
+    await presenter.reload();
+    await presenter.waitForFunction(() => window.instance);
+    await presenter.waitForTimeout(300);
+    await presenter.evaluate(() => window.leave());
+    service.silent = false;
+    await presenter.reload();
+    await presenter.locator('.show.presenter').waitFor();
+    await windows(pair, two, 'after the second reload');
+  },
+};
+let failed = 0;
+const chosen = process.argv.slice(2);
+try {
+  for (const [name, run] of Object.entries(cases)) {
+    if (chosen.length && !chosen.includes(name.split(' ')[0])) continue;
+    try { await run(); console.log('PASS ' + name); } catch (error) { failed++; console.log('FAIL ' + name + ': ' + error.message.split('\n').slice(0, 14).join(' | ')); }
+    await Promise.all(browser.contexts().map(context => context.close()));
+  }
+} finally { await browser.close(); }
+process.exitCode = failed ? 1 : 0;
