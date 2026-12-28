@@ -1,11 +1,12 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { jszip } from './vite.jszip';
 import { notices } from './notices.mjs';
 
 export default defineConfig({
   base: './',
   define: { 'process.env.NODE_ENV': JSON.stringify('production'), __FP_PRESENTATIONS_HOSTED__: 'true' },
-  plugins: [svelte(), {
+  plugins: [svelte(), jszip(), {
     name: 'signed-presentations-styles',
     enforce: 'post',
     generateBundle(_options, bundle) {
