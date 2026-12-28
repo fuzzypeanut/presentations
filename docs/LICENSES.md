@@ -15,8 +15,9 @@ images, icons or templates are included:
 | jszip | 3.10 | MIT (dual MIT or GPL-3.0; used under MIT) | Reading and writing PPTX/ODP packages |
 | jspdf | 4.2 | MIT | PDF export (loaded on demand) |
 | fflate | 0.8 | MIT | Compression inside jsPDF |
-| pako | 2.2 | MIT and Zlib | Deflate inside JSZip |
-| lie, setimmediate, readable-stream | various | MIT | JSZip dependencies |
+| pako | 1.0 | MIT and Zlib | Deflate inside JSZip |
+| pako | 2.2 | MIT and Zlib | Deflate inside jsPDF |
+| lie, immediate, setimmediate | various | MIT | JSZip dependencies |
 | @fontsource/roboto, open-sans, lato, montserrat, merriweather, playfair-display, source-code-pro | 5.3 | SIL Open Font License 1.1 | Bundled slide and UI fonts (Latin subset) |
 
 jsPDF also brings in **html2canvas** (MIT), **canvg** (MIT) and **DOMPurify**

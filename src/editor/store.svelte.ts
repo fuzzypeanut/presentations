@@ -304,6 +304,11 @@ class EditorState {
     }
     if (this.editing && !this.selection.includes(this.editing.id)) this.endEdit();
     if (this.cropping && !this.selection.includes(this.cropping)) this.cropping = null;
+    if (this.selection.length && this.focusArea === 'slides') {
+      // The keys are about the objects now, not about the slide that was clicked before.
+      this.focusArea = 'canvas';
+      document.querySelector<HTMLElement>('[data-testid="canvas"]')?.focus({ preventScroll: true });
+    }
   }
 
   /* ----------------------------------------------------- text editing */

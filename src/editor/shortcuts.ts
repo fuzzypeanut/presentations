@@ -365,7 +365,7 @@ export async function handlePaste(e: ClipboardEvent) {
  */
 function keepFocus(e: MouseEvent) {
   const button = (e.target as Element | null)?.closest?.('button');
-  if (e.defaultPrevented || !button?.closest('.titlebar, .toolbar, .collaboration, .workspace, .statusbar') || button.closest('.popover-body')) return;
+  if (!button?.closest('.titlebar, .toolbar, .collaboration, .workspace, .statusbar') || button.closest('.popover-body')) return;
   if (isFormField(document.activeElement)) (document.activeElement as HTMLElement).blur();
   e.preventDefault();
 }
@@ -376,13 +376,14 @@ export function installShortcuts(): () => void {
   const ct = (e: ClipboardEvent) => handleCopy(e, true);
   const ps = (e: ClipboardEvent) => void handlePaste(e);
   window.addEventListener('keydown', kd);
-  document.addEventListener('mousedown', keepFocus);
+  // Before the buttons' own handlers, some of which stop the event.
+  document.addEventListener('mousedown', keepFocus, true);
   document.addEventListener('copy', cp);
   document.addEventListener('cut', ct);
   document.addEventListener('paste', ps);
   return () => {
     window.removeEventListener('keydown', kd);
-    document.removeEventListener('mousedown', keepFocus);
+    document.removeEventListener('mousedown', keepFocus, true);
     document.removeEventListener('copy', cp);
     document.removeEventListener('cut', ct);
     document.removeEventListener('paste', ps);
