@@ -40,7 +40,14 @@
   let draftError = $state(false);
   let disconnected = $state(false);
   let restricted = $state(false);
+  let unreadable = $state(false);
   const writable = (role: Role) => role === 'owner' || role === 'editor';
+
+  /** Editing also stops when the presentation has objects that cannot be read. Edits that are not saved yet stay available. */
+  function limit(id: string, client: HostedPresentations) {
+    unreadable = client.unreadable(id);
+    ed.readOnly = !writable(role) || unreadable && (ed.readOnly || ed.saveState === 'saved');
+  }
 
   async function synchronize(id: string, client: HostedPresentations) {
     try {
@@ -63,13 +70,16 @@
         if (panel === 'sharing') panel = null;
       }
       if (!active) return;
-      ed.readOnly = !writable(role);
-      if (writable(role) && !journal) void prepareDraft(id, client);
+      limit(id, client);
+      if (!ed.readOnly && !journal) void prepareDraft(id, client);
       disconnected = false;
       const canRefresh = () => active && ed.saveState === 'saved' && !ed.editing;
       if (canRefresh()) {
         const doc = await client.refresh(id, update.revision, update.parts, update.reset, canRefresh);
-        if (doc && canRefresh()) ed.receive(doc);
+        if (doc && canRefresh()) {
+          ed.receive(doc);
+          limit(id, client);
+        }
       }
       reviewDraft();
     } catch (failure) {
@@ -221,8 +231,8 @@
       if (!doc) throw new Error('Presentation unavailable.');
       ed.replaceDoc(doc);
       role = summary.role;
-      ed.readOnly = !writable(role);
       ed.saveState = 'saved';
+      limit(id, client);
       disposeChanges = ed.onChange((_patches, snapshot) => {
         if (ed.readOnly) return;
         const revision = service.draftRevision(hostedId);
@@ -345,6 +355,7 @@
         <button onclick={discardDraft}>Discard local draft</button>
       </div>
     {/if}
+    {#if unreadable}<p role="alert">This presentation has objects that could not be read. It cannot be changed here, so that they are not lost.</p>{/if}
     {#if draftError}<p role="status">Encrypted offline recovery is unavailable.</p>{/if}
     {#if hostedId && ed.saveState === 'error'}
       <div role="alert">Changes could not be saved. If the presentation changed elsewhere, download a recovery copy before reopening it.
