@@ -5,6 +5,7 @@ import { configureFileHost, saveNow } from '../src/editor/actions';
 import { ed } from '../src/editor/store.svelte';
 import { createPresentation } from '../src/model/defaults';
 import type { Presentation, Slide } from '../src/model/types';
+import { transient } from '../src/native/availability';
 import { HostedPresentations } from '../src/native/services';
 
 type Stored = { revision: number; body: any };
@@ -108,6 +109,30 @@ describe('hosted collaboration', () => {
     const update = await ana.live(id, { slideId: doc.slides[0].id, objectIds: [] });
     const shown = await ana.refresh(id, update.revision, update.parts, update.reset, () => true);
     expect([nameOf(shown!, 0, 0), nameOf(shown!, 0, 1)]).toEqual(['Ana 3', 'Ben']);
+  });
+
+  it('stops a save that members keep overtaking, keeps the edit and saves it once they pause', async () => {
+    const { server, id, ana, mine, theirs } = await shared();
+    let others = 0;
+    let doc = theirs;
+    // Another member's change of one slide is committed just before each of these saves, which restructure that slide.
+    server.beforeSave = () => {
+      if (server.saves > 200) throw new Error('The save has no bound.');
+      server.revision++;
+      doc = rename(doc, 1, 1, 'Ben ' + ++others);
+      server.put('slide:' + doc.slides[1].id, doc.slides[1]);
+    };
+    const edited = copy(mine);
+    edited.slides[1].elements.push({ ...copy(edited.slides[1].elements[0]), id: crypto.randomUUID(), name: 'Ana' } as any);
+    const error = await ana.save(edited).catch((problem: unknown) => problem);
+    expect(transient(error)).toBe(true);
+    expect(server.saves).toBeLessThanOrEqual(20);
+    expect((await latest(server, id)).slides[1].elements.some((element: any) => element.name === 'Ana')).toBe(false);
+    server.beforeSave = undefined;
+    await ana.save(edited);
+    const stored = await latest(server, id);
+    expect(nameOf(stored, 1, 1)).toBe('Ben ' + others);
+    expect(stored.slides[1].elements.some((element: any) => element.name === 'Ana')).toBe(true);
   });
 
   it('keeps its own save when an update from before that save arrives after it', async () => {

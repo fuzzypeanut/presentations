@@ -27,6 +27,8 @@ const blockSize = 900_000;
 const maximumRequest = 2_700_000;
 const path = '/decks';
 const saveAttempts = 20;
+// `transient` accepts this status: no change of the same object was found, so the editor keeps its draft and saves again.
+const busy = () => Object.assign(new Error('Other members are changing this presentation. Your edits are kept and will be saved.'), { status: 429 });
 
 /** The state of a presentation that this browser last read or wrote. */
 interface Observed {
@@ -300,7 +302,9 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       // Changes to different objects are combined. A change to the same object is refused here or by the server.
       const merged = pruneAssets(mergePresentations(from.seen, doc, from.doc));
       try { return await this.commit({doc, merged, from, receipts: new Map()}); } catch (failure) {
-        if ((failure as {status?: number})?.status !== 412 || attempt === saveAttempts || !await this.catchUp(doc.id)) throw failure;
+        if ((failure as {status?: number})?.status !== 412) throw failure;
+        if (attempt === saveAttempts) throw busy();
+        if (!await this.catchUp(doc.id)) throw failure;
       }
     }
   }
