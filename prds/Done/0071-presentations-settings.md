@@ -24,5 +24,5 @@ These checks passed locally on AMD64 with the platform at `03cc2137db6d0cd529025
 
 - The Docker builds in README.md, with their Rust tests and 45 web tests. One Office client fixture test was skipped because it needs a fixture directory.
 - `tests/manifest.sh` signs the native module and settings declarations with a temporary key and a synthetic image digest.
-- `tests/run-settings.sh` runs the application against PostgreSQL and Authorization, restarts it, and validates live responses against the settings v1 schemas.
+- `tests/run-settings.sh` runs the application against PostgreSQL and Authorization, restarts it, and validates live responses against the settings v1 schemas. It also starts a second deployment for another organization on the same database: one account keeps separate settings and diagnoses in each (0066 S-11).
 - `tests/settings-browser.mjs` mounts the built library and editor in separate Chromium contexts with simulated settings and presentation services.
