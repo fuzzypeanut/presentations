@@ -23,6 +23,7 @@
   import PreviewOverlay from './show/PreviewOverlay.svelte';
 
   import ReviewPanel from './native/ReviewPanel.svelte';
+  import { untilAvailable } from './native/availability';
   import type { LocalDraftJournal, RecoveredDraft } from './native/drafts';
   import type { HostedPresentations, Peer, Role } from './native/services';
 
@@ -32,7 +33,8 @@
   let panel = $state<'sharing' | 'comments' | 'history' | null>(null);
   let syncTimer: ReturnType<typeof setTimeout> | undefined;
   let journal: LocalDraftJournal | undefined;
-  let recovery = $state<RecoveredDraft | undefined>();
+  // Raw: the document commands cannot change a reactive proxy, so a restored draft would refuse every edit.
+  let recovery = $state.raw<RecoveredDraft | undefined>();
   let draftError = $state(false);
   let disconnected = $state(false);
   let restricted = $state(false);
@@ -46,7 +48,8 @@
       peers = update.peers;
       if (!writable(role) && !ed.readOnly) {
         A.cancelScheduledSave();
-        journal?.confirmed();
+        // The stored draft stays: access can return, and a proxy can answer 403 for another failure.
+        journal?.close();
         journal = undefined;
         recovery = undefined;
         ed.readOnly = true;
@@ -66,12 +69,13 @@
         const doc = await client.refresh(id, update.revision, update.parts, update.reset, canRefresh);
         if (doc && canRefresh()) ed.receive(doc);
       }
+      reviewDraft();
     } catch (failure) {
       if (!active) return;
       const status = (failure as {status?: number})?.status;
       if (status === 401 || status === 403 || status === 404) {
         A.cancelScheduledSave();
-        journal?.confirmed();
+        journal?.close();
         journal = undefined;
         recovery = undefined;
         restricted = true;
@@ -89,18 +93,42 @@
   }
 
   async function prepareDraft(id: string, client: HostedPresentations) {
-    const next = journal = client.draft(id, () => { if (active) draftError = true; });
-    try {
-      const found = await next.recovery();
-      if (active && journal === next && !ed.readOnly) recovery = found;
-    } catch { if (active) draftError = true; }
+    journal = client.draft(id, failed => { if (active) draftError = failed; });
+    await nextDraft();
   }
 
-  function applyDraft() {
-    if (!recovery || !hostedId || !service || ed.readOnly || recovery.revision !== service.revision(hostedId)) return;
-    ed.replaceDoc(recovery.content);
-    void recovery.discard();
+  /** Offers the newest local draft that was not offered yet. */
+  async function nextDraft() {
+    const current = journal;
+    try {
+      const found = await current?.recovery();
+      if (active && journal === current && !ed.readOnly) recovery = found;
+    } catch { if (active && journal === current) draftError = true; }
+  }
+
+  /** The service's revision is not reactive. Shows again whether the offered draft can be restored or only downloaded. */
+  function reviewDraft() {
+    if (recovery) recovery = {...recovery};
+  }
+
+  async function discardDraft() {
+    await recovery?.discard();
     recovery = undefined;
+    await nextDraft();
+  }
+
+  async function applyDraft() {
+    if (!recovery || !hostedId || !service || ed.readOnly) return;
+    if (recovery.revision !== service.revision(hostedId)) return reviewDraft();
+    const slide = ed.currentSlideId;
+    ed.replaceDoc(recovery.content);
+    if (ed.doc.slides.some(item => item.id === slide)) ed.goToSlide(slide);
+    // The new copy is not safe before it is saved. Until then the old draft stays.
+    const restored = recovery;
+    recovery = undefined;
+    if (!await A.saveNow()) return;
+    await restored.discard();
+    if (active) await nextDraft();
   }
 
   $effect(() => {
@@ -158,8 +186,9 @@
       return;
     }
     if (hostedId && service) {
-      const summary = await service.summary(hostedId);
-      const doc = await service.load(hostedId);
+      const [id, client] = [hostedId, service];
+      // The page may have been reloaded because the service is away. Keep loading until it is back.
+      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active);
       if (!active) return;
       if (!doc) throw new Error('Presentation unavailable.');
       ed.replaceDoc(doc);
@@ -168,7 +197,7 @@
       ed.saveState = 'saved';
       disposeChanges = ed.onChange((_patches, snapshot) => {
         if (ed.readOnly) return;
-        const revision = service.revision(hostedId);
+        const revision = service.draftRevision(hostedId);
         if (revision !== undefined) journal?.remember(() => ({revision, content: snapshot}));
         A.scheduleSave();
       });
@@ -227,6 +256,7 @@
     }
     return () => {
       active = false;
+      journal?.close();
       clearTimeout(syncTimer);
       if (hostedId) A.cancelScheduledSave();
       disposeChanges?.();
@@ -277,7 +307,7 @@
             link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
           }}>Download local draft</button>
         {/if}
-        <button onclick={() => {void recovery?.discard(); recovery = undefined;}}>Discard local draft</button>
+        <button onclick={discardDraft}>Discard local draft</button>
       </div>
     {/if}
     {#if draftError}<p role="status">Encrypted offline recovery is unavailable.</p>{/if}

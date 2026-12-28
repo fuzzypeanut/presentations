@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Paragraph, TextBody, Theme } from '../model/types';
-  import { paragraphsFromDom, textBodyToHtml } from '../model/text';
+  import { paragraphsFromDom, setTextHtml, textBodyToHtml } from '../model/text';
 
   let {
     body,
@@ -20,7 +20,7 @@
   let root: HTMLDivElement;
 
   onMount(() => {
-    root.innerHTML = textBodyToHtml(body, { theme });
+    setTextHtml(root, textBodyToHtml(body, { theme }));
     root.focus({ preventScroll: true });
     const sel = window.getSelection();
     if (sel) {

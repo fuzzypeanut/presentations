@@ -1,6 +1,6 @@
 <script lang="ts">
   import type { Paragraph, TextBody, Theme } from '../model/types';
-  import { runCss, textBodyToHtml } from '../model/text';
+  import { runCss, setTextHtml, textBodyToHtml } from '../model/text';
   import { cssFontFamily, resolveFont } from '../model/util';
   import TextEditor from './TextEditor.svelte';
 
@@ -35,6 +35,6 @@
   {#if editing}
     <TextEditor {body} {theme} {selectAll} {onready} {oninput} />
   {:else}
-    <div class="fp-text-content">{@html html}</div>
+    <div class="fp-text-content" {@attach (node) => setTextHtml(node, html)}></div>
   {/if}
 </div>
