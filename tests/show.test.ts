@@ -49,4 +49,26 @@ describe('slideshow navigation', () => {
     c.back();
     expect(c.cue.step).toBe(1); // cannot undo the automatic step
   });
+
+  it('follows another window and refuses a state that is not valid here', () => {
+    const c = new ShowController(deck());
+    expect(c.applyRemote({ slideId: 's1', step: 2, ended: false })).toBe(true);
+    expect(c.cue).toMatchObject({ index: 0, step: 2, animate: true });
+    expect(c.applyRemote({ slideId: 's3', step: 9, ended: true })).toBe(true);
+    expect(c).toMatchObject({ ended: true, cue: { index: 1, step: 0 } });
+    for (const state of [{}, { slideId: 's2', step: 0 }, { slideId: 's1', step: -1 }, { slideId: 's1', step: 'x' }]) {
+      expect(c.applyRemote(state)).toBe(false);
+    }
+    expect(c).toMatchObject({ ended: true, cue: { index: 1, step: 0 } });
+  });
+
+  it('shows the slide that takes the place of one deleted during the show', () => {
+    const d = deck();
+    const c = new ShowController(d);
+    const key = c.cue.key;
+    c.setDoc({ ...d, slides: [d.slides[2]] });
+    expect(c.slide?.id).toBe('s3');
+    expect(c.cue).toMatchObject({ index: 0, step: 0 });
+    expect(c.cue.key).toBeGreaterThan(key);
+  });
 });

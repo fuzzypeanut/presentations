@@ -92,6 +92,23 @@
     if (active) syncTimer = setTimeout(() => void synchronize(id, client), 1100);
   }
 
+  /** The audience window checks its own access and reads members' changes, whatever the presenter window does. */
+  async function follow(id: string, client: HostedPresentations) {
+    try {
+      const update = await client.live(id);
+      const doc = active && await client.refresh(id, update.revision, update.parts, update.reset, () => active);
+      if (doc) audienceDoc = doc;
+    } catch (failure) {
+      const status = (failure as {status?: number})?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        audienceDoc = null;
+        audienceError = 'Access to this presentation has ended.';
+        return;
+      }
+    }
+    if (active) syncTimer = setTimeout(() => void follow(id, client), 1100);
+  }
+
   async function prepareDraft(id: string, client: HostedPresentations) {
     journal = client.draft(id, failed => { if (active) draftError = failed; });
     await nextDraft();
@@ -179,10 +196,13 @@
   async function boot() {
     if (audience) {
       const id = hostedId ?? params.get('doc');
-      const doc = id ? await adapters().persistence.load(id) : null;
+      // The window may have been opened or reloaded while the service is away.
+      const doc = id ? await untilAvailable(() => adapters().persistence.load(id), () => active) : null;
+      if (!active) return;
       if (doc) audienceDoc = doc;
       else audienceError = 'The presentation could not be found in this browser.';
       ready = true;
+      if (doc && hostedId && service) void follow(hostedId, service);
       return;
     }
     if (hostedId && service) {
@@ -282,8 +302,8 @@
 {#if audience}
   {#if audienceDoc}
     <Slideshow doc={audienceDoc} mode="show" follower onexit={() => window.close()} />
-  {:else if ready}
-    <div class="boot">{audienceError}</div>
+  {:else}
+    <div class="boot" role={audienceError ? 'alert' : 'status'}>{audienceError || 'Loading presentation…'}</div>
   {/if}
 {:else if restricted}
   <p role="alert">Access to this presentation has ended.</p>

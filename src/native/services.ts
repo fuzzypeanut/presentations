@@ -208,12 +208,13 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     return observed && (observed.ahead || observed.behind ? 0 : observed.revision);
   }
 
-  async live(id: string, selection: Selection) {
-    this.selections.set(id, selection);
+  /** Without a selection, as in an audience window, members do not see this window as a collaborator. */
+  async live(id: string, selection?: Selection) {
+    if (selection) this.selections.set(id, selection);
     const revision = this.revision(id);
     return this.request<{revision: number; role: Role; peers: Peer[]; parts: string[]; reset: boolean}>(
       path + '?' + new URLSearchParams({id, sync: 'true', ...(revision ? {at: String(revision)} : {})}),
-      {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(selection)},
+      selection ? {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(selection)} : {},
     );
   }
 

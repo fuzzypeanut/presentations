@@ -30,11 +30,14 @@ export class ShowController {
   setDoc(doc: Presentation) {
     const cur = this.slides[this.cue.index]?.id;
     this.slides = doc.slides.filter((s) => !s.hidden);
-    if (cur) {
-      const i = this.slides.findIndex((s) => s.id === cur);
-      if (i >= 0 && i !== this.cue.index) this.cue = { ...this.cue, index: i, key: ++this.n };
-    }
-    if (this.cue.index >= this.slides.length) this.cue = { ...this.cue, index: Math.max(0, this.slides.length - 1), step: 0, from: 0, key: ++this.n };
+    if (!cur) return;
+    const i = this.slides.findIndex((s) => s.id === cur);
+    if (i < 0) {
+      // The slide was deleted or hidden during the show. The one that took its place is shown.
+      const ended = this.ended;
+      this.go(this.cue.index, false);
+      this.ended = ended;
+    } else if (i !== this.cue.index) this.cue = { ...this.cue, index: i, from: this.cue.step, animate: false, key: ++this.n };
   }
 
   get slide(): Slide | undefined {
@@ -87,10 +90,15 @@ export class ShowController {
     this.go(index, false);
   }
 
-  applyRemote(c: { index: number; step: number; ended: boolean }) {
-    this.ended = c.ended;
-    if (c.index === this.cue.index && c.step === this.cue.step) return;
+  /** Follow the show in another window. False if the state is not valid here, such as a slide that has not arrived. */
+  applyRemote(remote: { slideId?: unknown; step?: unknown; ended?: unknown }): boolean {
+    const index = this.slides.findIndex((s) => s.id === remote.slideId);
+    if (index < 0 || !Number.isInteger(remote.step) || (remote.step as number) < 0) return false;
+    const c = { index, step: Math.min(remote.step as number, this.stepsOf(index).steps.length) };
+    this.ended = remote.ended === true;
+    if (c.index === this.cue.index && c.step === this.cue.step) return true;
     const animate = c.index === this.cue.index ? c.step === this.cue.step + 1 : c.index === this.cue.index + 1;
     this.cue = { index: c.index, step: c.step, from: animate && c.index === this.cue.index ? this.cue.step : 0, animate, key: ++this.n };
+    return true;
   }
 }
