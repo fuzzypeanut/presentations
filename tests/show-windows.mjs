@@ -401,6 +401,26 @@ const cases = {
     }
     assert.deepEqual(service.writes, []);
   },
+  async 'S17 a presentation with an object that cannot be read opens for viewing only'() {
+    const service = await presentation();
+    const page = await (await member(service)).newPage();
+    const message = page.getByRole('alert').getByText('This presentation has objects that could not be read.');
+    const editable = () => page.getByRole('textbox', {name:/title/i}).first().evaluate(field => !field.readOnly);
+    await page.goto(address(service.id));
+    await page.getByTestId('app').waitFor();
+    assert.deepEqual([await message.count(), await editable()], [0, true]);
+    // Another member's editor adds the object while this one is open.
+    const slide = service.value('slide:two');
+    const changed = {...slide, elements:[...slide.elements, {id:'clip', type:'video', x:0, y:0, w:10, h:10}]};
+    service.set({'slide:two':changed});
+    await message.waitFor({timeout:limit});
+    assert.equal(await editable(), false);
+    await page.reload();
+    await message.waitFor({timeout:limit});
+    assert.equal(await editable(), false);
+    await page.waitForTimeout(1500);
+    assert.deepEqual([service.value('slide:two'), service.writes], [changed, []]);
+  },
 };
 let failed = 0;
 const chosen = process.argv.slice(2);

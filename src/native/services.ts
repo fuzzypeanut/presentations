@@ -1,6 +1,6 @@
 import type { DocumentSummary, PersistenceAdapter, RevisionHistoryAdapter } from '../adapters/interfaces';
 import { createPresentation } from '../model/defaults';
-import { normalize, normalizeSlide, pruneAssets } from '../model/serialize';
+import { incomplete, normalize, normalizeSlide, pruneAssets } from '../model/serialize';
 import { mergePresentations } from './merge';
 import { transient, watched } from './availability';
 import { LocalDraftJournal } from './drafts';
@@ -117,7 +117,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       }).then(response => { if (!kept) receipts.delete(replay); return response; });
     } catch (failure) {
       const status = (failure as {status?: number})?.status;
-      if (status && status >= 400 && status < 500) receipts.delete(replay);
+      if (status && status >= 400 && status < 500 && !transient(failure)) receipts.delete(replay);
       throw failure;
     }
   }
@@ -202,6 +202,12 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     const head = await this.summary(id);
     await this.write({operation: 'restore', id, restore}, head.revision);
     return this.load(id);
+  }
+
+  /** The stored presentation has objects that this editor cannot read. Saving it could remove them. */
+  unreadable(id: string) {
+    const observed = this.observed.get(id);
+    return !!observed && incomplete(observed.doc);
   }
 
   revision(id: string) { return this.observed.get(id)?.revision; }
@@ -304,6 +310,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     for (let attempt = 1; ; attempt++) {
       if (this.observed.get(doc.id)!.behind) await this.catchUp(doc.id);
       const from = this.observed.get(doc.id)!;
+      if (incomplete(from.doc)) throw new Error('This presentation has objects that could not be read. It was not saved, so that they are not lost.');
       // Changes to different objects are combined. A change to the same object is refused here or by the server.
       const merged = pruneAssets(mergePresentations(from.seen, doc, from.doc));
       try { return await this.commit({doc, merged, from, receipts: new Map()}); } catch (failure) {
@@ -324,7 +331,8 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
         : {revision: from.revision, doc: from.doc, seen: doc, behind: revision});
       this.attempts.delete(doc.id);
     } catch (failure) {
-      // After an answer that cannot be read, the write may be stored. Its request identifiers are then used again.
+      // Without a readable answer the write may be stored, so its request identifiers are used again. The Shell reports an
+      // answer that is not JSON as an unknown outcome, which is transient. JSON of another form gives a TypeError here.
       if (!transient(failure) && !(failure instanceof TypeError)) this.attempts.delete(doc.id);
       throw failure;
     }
