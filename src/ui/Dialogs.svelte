@@ -202,6 +202,7 @@
     ['Edit text of selected shape', 'Enter or start typing'],
     ['Stop editing / deselect', 'Esc'],
     ['Next object, then leave the canvas', 'Tab / Shift+Tab'],
+    ['To the toolbar and back, keeping the selection', 'F6'],
     ['Bold / italic / underline', `${MOD}B / ${MOD}I / ${MOD}U`],
     ['Link', `${MOD}K`],
     ['Align left / centre / right', `${MOD}Shift+L / E / R`],

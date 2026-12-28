@@ -193,7 +193,8 @@ test.describe('object editing', () => {
     }
     await app.keyboard.press('Tab');
     await expect(canvas).not.toBeFocused();
-    expect(await ed(app, (e) => e.selection.length)).toBe(0);
+    // The selection stays, so that the toolbar can work on it.
+    expect(await ed(app, (e) => e.elements.findIndex((x: any) => x.id === e.selection[0]))).toBe(count - 1);
 
     await menu(app, 'file', '#menu-page-setup');
     const dialog = app.getByRole('dialog', { name: 'Page setup' });
@@ -205,6 +206,32 @@ test.describe('object editing', () => {
     await app.keyboard.press('Escape');
     await expect(dialog).toBeHidden();
     await expect(file).toBeFocused();
+  });
+
+  test('the keyboard works on an object from the toolbar and never types into it', async ({ app }) => {
+    await openApp(app);
+    const canvas = app.getByTestId('canvas');
+    const id = await ed(app, (e) => e.elements.find((x: any) => x.type === 'shape' && x.text.paragraphs[0].runs[0]?.text).id);
+    const text = () => ed(app, (e) => JSON.stringify(e.selected.map((x: any) => x.text.paragraphs.map((p: any) => p.runs.map((r: any) => r.text)))));
+    const size = () => ed(app, (e) => e.textStyle.size);
+    await canvas.focus();
+    await app.evaluate((id) => (globalThis as any).__fpEditor.select([id]), id);
+    const before = await text();
+    const start = (await size()) as number;
+    await app.keyboard.press('F6');
+    await expect(canvas).not.toBeFocused();
+    const bigger = app.getByRole('button', { name: 'Increase font size' });
+    await bigger.focus();
+    for (const key of ['Space', 'Enter']) await app.keyboard.press(key);
+    await expect.poll(size).toBeGreaterThan(start + 1);
+    await app.keyboard.press('x');
+    expect(await text()).toBe(before);
+    expect(await ed(app, (e) => e.editing)).toBeNull();
+    expect(await ed(app, (e) => e.selection)).toEqual([id]);
+    await app.keyboard.press('F6');
+    await expect(canvas).toBeFocused();
+    await app.keyboard.type('x');
+    await expect.poll(text).toContain('x');
   });
 
   test('tables: type in cells, add rows; charts: edit data', async ({ app }) => {

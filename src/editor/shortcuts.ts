@@ -25,14 +25,18 @@ function goRelativeSlide(delta: number) {
   ed.goToSlide(ed.doc.slides[i].id);
 }
 
-/** Selects the next object. After the last one it clears the selection and returns false. */
+/** Selects the next object. After the last one it keeps the selection, for the toolbar, and returns false. */
 function cycleSelection(delta: number): boolean {
   const els = ed.elements;
   const cur = ed.selection.length ? els.findIndex((e) => e.id === ed.selection[ed.selection.length - 1]) : delta > 0 ? -1 : els.length;
   const next = els[cur + delta];
-  ed.select(next ? [next.id] : []);
+  if (next) ed.select([next.id]);
   return !!next;
 }
+
+const canvas = () => document.querySelector<HTMLElement>('[data-testid="canvas"]');
+/** Keys that edit the selected object belong to it only here. A focused button or list keeps its own (WCAG 2.1.1, 2.1.4). */
+const onCanvas = (target: EventTarget | null) => target === document.body || !!canvas()?.contains(target as Node | null);
 
 /** Text formatting shortcuts shared by text editing and object selection. */
 function textShortcut(e: KeyboardEvent): boolean {
@@ -86,6 +90,13 @@ export function handleKeydown(e: KeyboardEvent) {
   if (mod && !e.shiftKey && lower === 'o') {
     e.preventDefault();
     A.openFile();
+    return;
+  }
+  if (key === 'F6' && !mod) {
+    // To the toolbar and back with the same selection.
+    e.preventDefault();
+    if (onCanvas(target) || inTextEditor(target)) document.querySelector<HTMLElement>('.toolbar button:not(:disabled)')?.focus();
+    else canvas()?.focus({ preventScroll: true });
     return;
   }
   if (key === 'F5' && !mod) {
@@ -264,10 +275,10 @@ export function handleKeydown(e: KeyboardEvent) {
   }
   if (key === 'Tab') {
     // On the canvas, Tab goes through the objects and then leaves. Everywhere else it is the browser's (WCAG 2.1.2).
-    const onCanvas = (target as HTMLElement | null)?.closest?.('[data-testid="canvas"]') || (target === document.body && ed.selection.length);
-    if (onCanvas && cycleSelection(e.shiftKey ? -1 : 1)) e.preventDefault();
+    if (onCanvas(target) && (target !== document.body || ed.selection.length) && cycleSelection(e.shiftKey ? -1 : 1)) e.preventDefault();
     return;
   }
+  if (!onCanvas(target)) return;
   const one = ed.selected.length === 1 ? ed.selected[0] : null;
   if (!one || one.locked) return;
   if (key === 'Enter' || key === 'F2') {
