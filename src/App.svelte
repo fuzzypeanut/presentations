@@ -278,7 +278,12 @@
     window.addEventListener('beforeunload', beforeUnload);
     const hidden = () => document.visibilityState === 'hidden' && ed.saveState === 'unsaved' && A.saveNow();
     document.addEventListener('visibilitychange', hidden);
-    void boot().catch(() => { if (active) audienceError = 'The presentation could not be opened.'; });
+    void boot().catch(failure => {
+      if (!active) return;
+      console.error(failure);
+      audienceError = hostedId && failure?.status === undefined
+        ? 'This presentation could not be read. The stored presentation was not changed.' : 'The presentation could not be opened.';
+    });
     if (!hostedId) {
     (globalThis as any).__fpReady = () => ready;
     // Test and automation hook (also handy from the console).

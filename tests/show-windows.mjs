@@ -388,6 +388,19 @@ const cases = {
     await presenter.locator('.show.presenter').waitFor();
     await windows(pair, two, 'after the second reload');
   },
+  async 'S16 a stored presentation that cannot be read ends with a message and is not changed'() {
+    const service = await presentation();
+    service.set({'slide:two':null});
+    const context = await member(service);
+    for (const search of ['', '?mode=audience']) {
+      const page = await context.newPage();
+      await page.goto(address(service.id) + search);
+      await page.getByRole('alert').getByText('This presentation could not be read. The stored presentation was not changed.').waitFor({timeout:limit});
+      await page.waitForTimeout(1500);
+      assert.equal(await page.locator('.fp-presentations [data-eid]').count(), 0);
+    }
+    assert.deepEqual(service.writes, []);
+  },
 };
 let failed = 0;
 const chosen = process.argv.slice(2);
