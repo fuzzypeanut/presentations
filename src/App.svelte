@@ -71,7 +71,7 @@
       }
       if (!active) return;
       limit(id, client);
-      if (!ed.readOnly && !journal) void prepareDraft(id, client);
+      if (writable(role) && !journal) void prepareDraft(id, client);
       disconnected = false;
       const canRefresh = () => active && ed.saveState === 'saved' && !ed.editing;
       if (canRefresh()) {
@@ -132,7 +132,7 @@
     const current = journal;
     try {
       const found = await current?.recovery();
-      if (active && journal === current && !ed.readOnly) recovery = found;
+      if (active && journal === current && writable(role)) recovery = found;
     } catch { if (active && journal === current) draftError = true; }
   }
 
@@ -181,6 +181,10 @@
   let ready = $state(false);
   let audienceDoc = $state<Presentation | null>(null);
   let audienceError = $state('');
+  /** Set after a failed attempt to load. The editor keeps trying by itself. */
+  let tryNow = $state<(() => void) | undefined>();
+  const waiting = (now: () => void) => { tryNow = now; };
+  const loading = $derived(audienceError || (tryNow ? 'The presentation could not be loaded yet. Presentations keeps trying.' : 'Loading presentation…'));
 
   /* ------------------------------------------------------------ theme */
   let systemDark = $state(typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -210,7 +214,7 @@
     if (audience) {
       const id = hostedId ?? params.get('doc');
       // The window may have been opened or reloaded while the service is away.
-      const doc = id ? await untilAvailable(() => adapters().persistence.load(id), () => active) : null;
+      const doc = id ? await untilAvailable(() => adapters().persistence.load(id), () => active, waiting) : null;
       if (!active) return;
       if (doc) audienceDoc = doc;
       else audienceError = 'The presentation could not be found in this browser.';
@@ -221,7 +225,7 @@
     if (hostedId && service) {
       const [id, client] = [hostedId, service];
       // The page may have been reloaded because the service is away. Keep loading until it is back.
-      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active)
+      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active, waiting)
         .catch(refusal => {
           // Only a refusal ends the show. A second reload of the page also stops these requests, and then it goes on.
           if ([401, 403, 404].includes(refusal?.status)) saveShow(id);
@@ -242,7 +246,7 @@
       ready = true;
       if (!reloaded) saveShow(id); // The member left that show and opened the presentation again.
       else if (savedShow(id)) ed.presenting = { mode: 'presenter', index: 0, resume: true };
-      if (!ed.readOnly) void prepareDraft(hostedId, service);
+      if (writable(role)) void prepareDraft(hostedId, service);
       void synchronize(hostedId, service);
       return;
     }
@@ -328,23 +332,28 @@
   {#if audienceDoc}
     <Slideshow doc={audienceDoc} mode="show" follower onexit={() => window.close()} />
   {:else}
-    <div class="boot" role={audienceError ? 'alert' : 'status'}>{audienceError || 'Loading presentation…'}</div>
+    <div class="boot">
+      <p role={audienceError ? 'alert' : 'status'}>{loading}</p>
+      {#if tryNow && !audienceError}<button onclick={tryNow}>Try again</button>{/if}
+    </div>
   {/if}
 {:else if restricted}
   <p role="alert">Access to this presentation has ended.</p>
   <button onclick={A.returnToLibrary}>Return to Presentations</button>
 {:else if hostedId && !ready}
-  <p role={audienceError ? 'alert' : 'status'}>{audienceError || 'Loading presentation…'}</p>
+  <p role={audienceError ? 'alert' : 'status'}>{loading}</p>
+  {#if tryNow && !audienceError}<button onclick={tryNow}>Try again</button>{/if}
 {:else}
   <div class="app-shell" class:hosted={!!hostedId} data-testid="app" data-ready={ready}>
     <MenuBar hosted={!!hostedId} />
     {#if recovery && hostedId && service}
       <div class="collaboration" role="status">
-        {#if recovery.revision === service.revision(hostedId)}
+        {#if !ed.readOnly && recovery.revision === service.revision(hostedId)}
           <span>Unsaved changes were recovered from this browser.</span>
           <button onclick={applyDraft}>Restore local draft</button>
         {:else}
-          <span>The server has newer changes. Download your draft to review it separately.</span>
+          <span>{ed.readOnly ? 'Unsaved changes were found in this browser. They cannot be restored here. Download them to keep them.'
+            : 'The server has newer changes. Download your draft to review it separately.'}</span>
           <button onclick={() => {
             if (!recovery) return;
             const url = URL.createObjectURL(new Blob([JSON.stringify(recovery.content)], {type:'application/json'}));

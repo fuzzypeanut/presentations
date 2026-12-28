@@ -1,6 +1,7 @@
 // Presenter and audience windows of the native bundle, with the workspace and the service simulated (platform PRD 0061).
 // Each case runs even when an earlier one fails, so that one run shows every defect.
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
 import {chromium} from 'playwright-core';
 
@@ -420,6 +421,46 @@ const cases = {
     assert.equal(await editable(), false);
     await page.waitForTimeout(1500);
     assert.deepEqual([service.value('slide:two'), service.writes], [changed, []]);
+  },
+  async 'S18 a local draft is offered for download while the presentation opens for viewing only'() {
+    const service = await presentation();
+    const context = await member(service);
+    const page = await context.newPage();
+    await page.goto(address(service.id));
+    const title = page.getByLabel('Presentation title');
+    await title.waitFor();
+    service.status = 503;
+    await title.fill('Unsaved title');
+    await title.press('Enter');
+    await page.waitForTimeout(500);
+    await page.evaluate(() => window.leave());
+    const slide = service.value('slide:two');
+    service.set({'slide:two':{...slide, elements:[...slide.elements, {id:'clip', type:'video', x:0, y:0, w:10, h:10}]}});
+    service.status = 0;
+    await page.reload();
+    await page.getByText('Unsaved changes were found in this browser.').waitFor({timeout:limit});
+    assert.equal(await page.getByRole('button', {name:'Restore local draft'}).count(), 0);
+    const [download] = await Promise.all([page.waitForEvent('download'), page.getByRole('button', {name:'Download local draft'}).click()]);
+    assert.match(await readFile(await download.path(), 'utf8'), /Unsaved title/);
+    assert.deepEqual(service.writes, []);
+    await page.getByRole('button', {name:'Discard local draft'}).click();
+    await page.getByText('Unsaved changes were found in this browser.').waitFor({state:'detached', timeout:limit});
+  },
+  async 'S19 a presentation that does not load says so and can be tried again at once'() {
+    const service = await presentation();
+    const context = await member(service);
+    for (const search of ['', '?mode=audience']) {
+      service.status = 503;
+      const page = await context.newPage();
+      await page.goto(address(service.id) + search);
+      await page.getByRole('status').getByText('The presentation could not be loaded yet.').waitFor({timeout:limit});
+      // Three attempts later the next one would start by itself only after eight seconds.
+      await page.waitForTimeout(8000);
+      service.status = 0;
+      await page.getByRole('button', {name:'Try again'}).click();
+      await page.locator(search ? '[data-testid=show-slide]' : '[data-testid=app][data-ready=true]').waitFor({timeout:2000});
+      assert.equal(await page.getByRole('button', {name:'Try again'}).count(), 0);
+    }
   },
 };
 let failed = 0;
