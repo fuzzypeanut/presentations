@@ -629,10 +629,11 @@
   <div
     class="viewport"
     class:drawing={ed.tool.kind !== 'select'}
+    class:empty={!ed.selection.length}
     bind:this={viewport}
     bind:clientWidth={areaW}
     bind:clientHeight={areaH}
-    tabindex="-1"
+    tabindex="0"
     role="application"
     aria-label="Slide editor canvas"
     data-testid="canvas"
