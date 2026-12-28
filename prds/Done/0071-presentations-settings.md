@@ -1,6 +1,6 @@
 # PRD 0071 — Presentations settings
 
-Status: **Done** for Presentations on AMD64. Implements the [shared Office requirements](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0071-office-settings-levels.md) in the standalone editor. O-2, the default page setup, applies to Documents only. Installing a signed release is part of [PRD 0052](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0052-component-repositories.md).
+Status: **Done** for Presentations on AMD64. Implements the [shared Office requirements](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Done/0071-office-settings-levels.md) in the standalone editor. O-2, the default page setup, applies to Documents only. Installing a signed release is part of [PRD 0052](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0052-component-repositories.md).
 
 | Requirement | Expected behavior | Verification |
 | --- | --- | --- |
