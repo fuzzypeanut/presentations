@@ -26,6 +26,7 @@ class Service {
     if (path === '/settings/effective') return {values:{}};
     if (path.startsWith('/settings/')) return {revision:0, values:{}};
     if (this.silent) return new Promise(() => {});
+    if (this.held) return this.held.then(() => this.answer(path, method, body));
     if (this.status) return refusal(this.status);
     const query = new URLSearchParams(path.split('?')[1]);
     const input = body && JSON.parse(body);
@@ -456,8 +457,20 @@ const cases = {
       await page.getByRole('status').getByText('The presentation could not be loaded yet.').waitFor({timeout:limit});
       // Three attempts later the next one would start by itself only after eight seconds.
       await page.waitForTimeout(8000);
+      // A click shows that an attempt runs. When it fails too, the page says so, and the button keeps the focus.
+      const again = page.getByRole('button', {name:'Try again'});
+      let release;
+      service.held = new Promise(done => { release = done; });
+      await again.click();
+      await page.getByRole('status').getByText('Loading presentation…').waitFor({timeout:1000});
+      assert.equal(await again.getAttribute('aria-disabled'), 'true');
+      service.held = undefined;
+      release();
+      await page.getByRole('status').getByText('The presentation still could not be loaded.').waitFor({timeout:1000});
+      assert.equal(await again.getAttribute('aria-disabled'), 'false');
+      assert.equal(await again.evaluate(button => button.getRootNode().activeElement === button), true);
       service.status = 0;
-      await page.getByRole('button', {name:'Try again'}).click();
+      await again.click();
       await page.locator(search ? '[data-testid=show-slide]' : '[data-testid=app][data-ready=true]').waitFor({timeout:2000});
       assert.equal(await page.getByRole('button', {name:'Try again'}).count(), 0);
     }
