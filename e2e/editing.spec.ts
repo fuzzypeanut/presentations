@@ -336,6 +336,43 @@ test.describe('object editing', () => {
     expect(await count()).toBe(0);
   });
 
+  test('Select all after a click on a slide, and Undo while the title is edited', async ({ app }) => {
+    await openApp(app);
+    const slides = await ed(app, (e) => e.doc.slides.length);
+    await app.getByTestId('thumb').nth(1).click();
+    expect(await ed(app, (e) => e.slideIndex)).toBe(1);
+    expect(await ed(app, (e) => e.elements.length)).toBeGreaterThan(0);
+    await menu(app, 'edit', 'Select all');
+    await app.keyboard.press('Delete');
+    expect(await ed(app, (e) => [e.doc.slides.length, e.slideIndex, e.elements.length])).toEqual([slides, 1, 0]);
+
+    // Bold and Undo handle the press themselves. The title is stored all the same.
+    const title = app.getByLabel('Presentation title');
+    const before = await title.inputValue();
+    await title.fill('Renamed');
+    await app.getByTestId('undo').click();
+    await expect(title).toHaveValue(before);
+    expect(await ed(app, (e) => [e.doc.title, e.elements.length])).toEqual([before, 0]);
+  });
+
+  test('Page setup from the keyboard alone', async ({ app }) => {
+    await openApp(app);
+    await app.getByTestId('menu-file').focus();
+    await app.keyboard.press('Enter');
+    const item = app.getByTestId('menu-page-setup');
+    await expect(item).toBeVisible();
+    for (let i = 0; i < 60 && !(await item.evaluate((el) => el === document.activeElement)); i++) await app.keyboard.press('Tab');
+    await expect(item).toBeFocused();
+    await app.keyboard.press('Enter');
+    const dialog = app.getByRole('dialog', { name: 'Page setup' });
+    await expect(dialog).toBeVisible();
+    await expect(app.getByTestId('page-size')).toBeFocused();
+    await app.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    // The menu is gone, so the canvas takes the focus.
+    await expect(app.getByTestId('canvas')).toBeFocused();
+  });
+
   test('tables: type in cells, add rows; charts: edit data', async ({ app }) => {
     await blankSlide(app);
     await menu(app, 'insert', 'Table', '#insert-table-3x3');

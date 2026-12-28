@@ -11,6 +11,7 @@ COPY package.json package-lock.json ./
 RUN npm ci && ln -s presentations/node_modules ../node_modules
 COPY . .
 RUN npm run check && npm test && npm run build && npm run build:native
+RUN node tests/jszip-build.mjs dist dist-native
 
 FROM scratch
 COPY --from=build /work/components/presentations/dist-native /dist
