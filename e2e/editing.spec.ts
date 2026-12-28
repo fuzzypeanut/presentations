@@ -232,6 +232,64 @@ test.describe('object editing', () => {
     await expect(canvas).toBeFocused();
     await app.keyboard.type('x');
     await expect.poll(text).toContain('x');
+
+    // From text editing F6 comes back to the same place in the text. With Shift or Alt it is the browser's.
+    await app.keyboard.type('yz');
+    await app.keyboard.press('ArrowLeft');
+    await app.keyboard.press('F6');
+    await expect(app.locator('.toolbar button:focus')).toHaveCount(1);
+    await app.keyboard.press('Shift+F6');
+    await expect(app.locator('.toolbar button:focus')).toHaveCount(1);
+    await app.keyboard.press('F6');
+    await app.keyboard.type('-');
+    await expect.poll(text).toContain('xy-z');
+  });
+
+  test('keys outside the canvas never remove, move or deselect an object or a slide', async ({ app }) => {
+    await openApp(app);
+    const canvas = app.getByTestId('canvas');
+    const id = await ed(app, (e) => e.elements.find((x: any) => x.type === 'shape').id);
+    const select = () => app.evaluate((id) => (globalThis as any).__fpEditor.select([id]), id);
+    const state = () => ed(app, (e) => JSON.stringify([e.doc.slides, e.selection]));
+    const keys = async () => { for (const key of ['Delete', 'Backspace', 'ControlOrMeta+x', 'ArrowRight', 'ArrowDown', 'PageDown', 'Escape']) await app.keyboard.press(key); };
+    await canvas.focus();
+    await select();
+    const before = await state();
+
+    const bigger = app.getByRole('button', { name: 'Increase font size' });
+    await bigger.focus();
+    await keys();
+    expect(await state()).toBe(before);
+
+    await app.getByTestId('fill-color').click();
+    await app.locator('.popover-body button').first().focus();
+    await keys();
+    await expect(app.locator('.popover-body')).toBeHidden();
+    expect(await state()).toBe(before);
+
+    // Escape on the menu itself, with the focus on the page.
+    await app.getByTestId('menu-edit').click();
+    await app.evaluate(() => (document.activeElement as HTMLElement).blur());
+    await keys();
+    expect(await state()).toBe(before);
+    await app.getByTestId('menu-edit').click();
+
+    // Through the slide list to the toolbar: Delete is no longer about the slide.
+    await app.getByRole('listbox', { name: 'Slides' }).focus();
+    await bigger.focus();
+    await keys();
+    expect(await state()).toBe(before);
+
+    // A drawing tool chosen in the toolbar still stops with Escape there.
+    await app.getByTestId('tool-text').click();
+    await app.keyboard.press('Escape');
+    expect(await ed(app, (e) => e.tool.kind)).toBe('select');
+    expect(await state()).toBe(before);
+
+    const slides = await ed(app, (e) => e.doc.slides.length);
+    await app.getByRole('listbox', { name: 'Slides' }).focus();
+    await app.keyboard.press('Delete');
+    expect(await ed(app, (e) => e.doc.slides.length)).toBe(slides - 1);
   });
 
   test('tables: type in cells, add rows; charts: edit data', async ({ app }) => {

@@ -410,6 +410,21 @@ class EditorState {
     if (a && f) this.textRange = { start: a, end: f };
   }
 
+  /** Returns to the text being edited, with the same selection. */
+  focusText(): boolean {
+    const root = this.textRoot;
+    if (!root?.isConnected) return false;
+    this.updateTextRange();
+    const range = this.textRange && orderRange(this.textRange);
+    root.focus({ preventScroll: true });
+    if (range) {
+      const s = textPosToDom(root, range.start);
+      const e = textPosToDom(root, range.end);
+      window.getSelection()?.setBaseAndExtent(s.node, s.offset, e.node, e.offset);
+    }
+    return true;
+  }
+
   rerenderText(body: TextBody, range: TextRange | null) {
     const root = this.textRoot;
     if (!root) return;

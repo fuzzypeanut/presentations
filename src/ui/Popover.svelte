@@ -29,7 +29,8 @@
   onkeydown={(e) => {
     if (open && e.key === 'Escape') {
       open = false;
-      e.stopPropagation();
+      // The shortcuts listen on the window too.
+      e.stopImmediatePropagation();
     }
   }}
 />

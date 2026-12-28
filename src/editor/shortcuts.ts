@@ -37,6 +37,10 @@ function cycleSelection(delta: number): boolean {
 const canvas = () => document.querySelector<HTMLElement>('[data-testid="canvas"]');
 /** Keys that edit the selected object belong to it only here. A focused button or list keeps its own (WCAG 2.1.1, 2.1.4). */
 const onCanvas = (target: EventTarget | null) => target === document.body || !!canvas()?.contains(target as Node | null);
+/** Keys that remove, move or deselect: on the canvas or in the slide list, and not while a menu or popover is open. */
+const onSelection = (target: EventTarget | null) =>
+  !document.querySelector('.menubar-pop, .present-pop, .popover-body') &&
+  (onCanvas(target) || (ed.focusArea === 'slides' && !!document.querySelector('[data-testid="slide-list"] [role="listbox"]')?.contains(target as Node | null)));
 
 /** Text formatting shortcuts shared by text editing and object selection. */
 function textShortcut(e: KeyboardEvent): boolean {
@@ -92,11 +96,11 @@ export function handleKeydown(e: KeyboardEvent) {
     A.openFile();
     return;
   }
-  if (key === 'F6' && !mod) {
-    // To the toolbar and back with the same selection.
+  if (key === 'F6' && !mod && !e.shiftKey && !e.altKey && (target === document.body || document.querySelector('.app-shell')?.contains(target as Node | null))) {
+    // To the toolbar and back with the same selection, or to the same place in the text.
     e.preventDefault();
     if (onCanvas(target) || inTextEditor(target)) document.querySelector<HTMLElement>('.toolbar button:not(:disabled)')?.focus();
-    else canvas()?.focus({ preventScroll: true });
+    else if (!ed.focusText()) canvas()?.focus({ preventScroll: true });
     return;
   }
   if (key === 'F5' && !mod) {
@@ -244,6 +248,13 @@ export function handleKeydown(e: KeyboardEvent) {
   }
   if (mod) return;
 
+  if (key === 'Escape' && !document.querySelector('.menubar-pop, .present-pop, .popover-body') && (ed.tool.kind !== 'select' || ed.cropping)) {
+    // Started from the toolbar, so it can be stopped there too.
+    if (ed.tool.kind !== 'select') ed.tool = { kind: 'select' };
+    else ed.cropping = null;
+    return;
+  }
+  if (key !== 'Tab' && !onSelection(target)) return;
   if (key === 'Delete' || key === 'Backspace') {
     e.preventDefault();
     if (slidesFocus) A.deleteSlides();
@@ -251,9 +262,7 @@ export function handleKeydown(e: KeyboardEvent) {
     return;
   }
   if (key === 'Escape') {
-    if (ed.tool.kind !== 'select') ed.tool = { kind: 'select' };
-    else if (ed.cropping) ed.cropping = null;
-    else ed.select([]);
+    ed.select([]);
     return;
   }
   if (slidesFocus) return; // the slide list handles its own arrows
@@ -302,6 +311,8 @@ export function handleKeydown(e: KeyboardEvent) {
 export function handleCopy(e: ClipboardEvent, cut = false) {
   if (overlayOpen() || isFormField(e.target) || inTextEditor(e.target)) return;
   if (ed.focusArea === 'notes') return;
+  // The event names the place of the text selection, not the focused button.
+  if (cut && !onSelection(document.activeElement)) return;
   const payload = cut ? A.cut() : A.copy();
   if (!payload || !e.clipboardData) return;
   e.preventDefault();
