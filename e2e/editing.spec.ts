@@ -196,7 +196,10 @@ test.describe('object editing', () => {
     // The selection stays, so that the toolbar can work on it.
     expect(await ed(app, (e) => e.elements.findIndex((x: any) => x.id === e.selection[0]))).toBe(count - 1);
 
-    await menu(app, 'file', '#menu-page-setup');
+    // A click leaves the focus alone, so open the menu from the keyboard.
+    await file.focus();
+    await app.keyboard.press('Enter');
+    await app.getByTestId('menu-page-setup').click();
     const dialog = app.getByRole('dialog', { name: 'Page setup' });
     await expect(app.getByTestId('page-size')).toBeFocused();
     for (let i = 0; i < 12; i++) {
@@ -290,6 +293,47 @@ test.describe('object editing', () => {
     await app.getByRole('listbox', { name: 'Slides' }).focus();
     await app.keyboard.press('Delete');
     expect(await ed(app, (e) => e.doc.slides.length)).toBe(slides - 1);
+  });
+
+  test('the canvas keys work after a click on a menu, a bar or a panel', async ({ app }) => {
+    await openApp(app);
+    const count = () => ed(app, (e) => e.elements.length);
+    const x = () => ed(app, (e) => e.selected[0]?.x);
+    const text = () => ed(app, (e) => JSON.stringify(e.selected.map((s: any) => s.text?.paragraphs.map((p: any) => p.runs.map((r: any) => r.text)))));
+    const id = await ed(app, (e) => e.elements.find((s: any) => s.type === 'shape' && s.text.paragraphs[0].runs[0]?.text).id);
+    const start = await count();
+    await app.getByTestId('canvas').focus();
+    await app.evaluate((id) => (globalThis as any).__fpEditor.select([id]), id);
+
+    // Typing replaces the text of the copy.
+    await menu(app, 'edit', 'Duplicate');
+    expect(await count()).toBe(start + 1);
+    await app.keyboard.type('new');
+    await expect.poll(text).toBe('[[["new"]]]');
+    await app.keyboard.press('Escape');
+
+    const toolbar = app.getByRole('toolbar', { name: 'Editing toolbar' });
+    for (const button of [toolbar.getByRole('button', { name: 'Zoom in' }), toolbar.getByRole('button', { name: 'Zoom out' }), toolbar.getByRole('button', { name: 'Select', exact: true }),
+      app.locator('.statusbar').getByRole('button', { name: 'Notes' }), app.getByTestId('toggle-panel'), app.getByTestId('tab-slide'), app.getByRole('button', { name: 'Close panel' })]) {
+      const before = (await x()) as number;
+      await button.click();
+      await app.keyboard.press('ArrowRight');
+      expect(await x()).toBeGreaterThan(before);
+    }
+
+    // A field still stores its value when a button is clicked.
+    await app.getByLabel('Presentation title').fill('Renamed');
+    await toolbar.getByRole('button', { name: 'Zoom in' }).click();
+    expect(await ed(app, (e) => e.doc.title)).toBe('Renamed');
+
+    await menu(app, 'insert', 'Table', '#insert-table-3x3');
+    const before = (await x()) as number;
+    await app.keyboard.press('ArrowRight');
+    expect(await x()).toBeGreaterThan(before);
+
+    await menu(app, 'edit', 'Select all');
+    await app.keyboard.press('Delete');
+    expect(await count()).toBe(0);
   });
 
   test('tables: type in cells, add rows; charts: edit data', async ({ app }) => {

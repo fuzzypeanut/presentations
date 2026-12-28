@@ -359,17 +359,30 @@ export async function handlePaste(e: ClipboardEvent) {
   A.paste();
 }
 
+/**
+ * A click on a button of the editor's bars and panels leaves the focus where it was, so that the canvas keys keep working.
+ * A field gives its focus up instead, which stores its value.
+ */
+function keepFocus(e: MouseEvent) {
+  const button = (e.target as Element | null)?.closest?.('button');
+  if (e.defaultPrevented || !button?.closest('.titlebar, .toolbar, .collaboration, .workspace, .statusbar') || button.closest('.popover-body')) return;
+  if (isFormField(document.activeElement)) (document.activeElement as HTMLElement).blur();
+  e.preventDefault();
+}
+
 export function installShortcuts(): () => void {
   const kd = (e: KeyboardEvent) => handleKeydown(e);
   const cp = (e: ClipboardEvent) => handleCopy(e);
   const ct = (e: ClipboardEvent) => handleCopy(e, true);
   const ps = (e: ClipboardEvent) => void handlePaste(e);
   window.addEventListener('keydown', kd);
+  document.addEventListener('mousedown', keepFocus);
   document.addEventListener('copy', cp);
   document.addEventListener('cut', ct);
   document.addEventListener('paste', ps);
   return () => {
     window.removeEventListener('keydown', kd);
+    document.removeEventListener('mousedown', keepFocus);
     document.removeEventListener('copy', cp);
     document.removeEventListener('cut', ct);
     document.removeEventListener('paste', ps);
