@@ -8,6 +8,7 @@ import { ed } from './editor/store.svelte';
 import { configureFileHost } from './editor/actions';
 import { draftsWritten } from './native/drafts';
 import { openedByReload } from './show/session';
+import { bundledFonts, installFonts } from './native/fonts';
 import { HostedPresentations, type Request } from './native/services';
 import '@fontsource/roboto/latin-400.css';
 import '@fontsource/roboto/latin-500.css';
@@ -47,7 +48,8 @@ export async function mount(target: HTMLElement, context: Context) {
   root.className = 'fp-presentations' + (route ? ' fp-presentations-editor' : '');
   const styles = new CSSStyleSheet();
   // Defaults must have lower specificity than the workspace's dark tokens.
-  const css = presentationsStyles
+  const bundled = bundledFonts(presentationsStyles);
+  const css = bundled.css
     .replaceAll(':root', ':where(:scope)')
     .replace(/\[data-theme=["']?(dark|light)["']?\]/g, ':scope[data-theme=$1]')
     .replace(/\bhtml\s*,\s*body\s*\{|\bbody\s*\{/g, ':scope {')
@@ -62,6 +64,7 @@ export async function mount(target: HTMLElement, context: Context) {
     }
   `);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, styles];
+  const removeFonts = installFonts(document, bundled.fonts);
   let selected = '';
   const syncTheme = () => { root.dataset.theme = selected || document.documentElement.dataset.theme || 'light'; };
   const observer = new MutationObserver(syncTheme);
@@ -90,6 +93,7 @@ export async function mount(target: HTMLElement, context: Context) {
     if (route) ed.replaceDoc(createPresentation());
     configureAdapters(createLocalAdapters());
     observer.disconnect();
+    removeFonts();
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== styles);
     preferences.dispose();
     root.remove();
