@@ -7,6 +7,7 @@
   import Icon from '../ui/Icon.svelte';
   import { showMeter } from '../editor/perf';
   import { safeUrl } from '../model/util';
+  import { savedShow, saveShow } from './session';
 
   let {
     doc,
@@ -14,6 +15,7 @@
     startSlideId,
     onexit,
     follower = false,
+    resume = false,
   }: {
     doc: Presentation;
     mode: 'show' | 'presenter';
@@ -21,6 +23,8 @@
     onexit: (lastSlideId?: string) => void;
     /** Audience window driven by a presenter view in another window. */
     follower?: boolean;
+    /** Continue this tab's show where a reload of the page interrupted it. */
+    resume?: boolean;
   } = $props();
 
   const ctl = new ShowController(untrack(() => doc), untrack(() => startSlideId));
@@ -52,29 +56,22 @@
 
   /* ------------------------------------------------- audience window */
   // The channel names one show and its messages carry no content: each window reads the presentation with its own session.
-  const session = untrack(() => follower ? new URLSearchParams(location.search).get('show') : mode === 'presenter' ? ownShow() : null);
+  const session = untrack(() => follower ? new URLSearchParams(location.search).get('show') : mode === 'presenter' ? savedShow(doc.id)?.id ?? crypto.randomUUID() : null);
+  untrack(() => {
+    const interrupted = resume && savedShow(doc.id);
+    if (interrupted && ctl.applyRemote(interrupted)) blank = interrupted.blank ?? null;
+  });
   const channel = session && /^[a-f0-9-]{36}$/.test(session) && typeof BroadcastChannel !== 'undefined'
     ? new BroadcastChannel('fp-presentations-show:' + session) : null;
 
-  /** This tab's show of the presentation. It survives a reload, so that the open audience window follows again. */
-  function ownShow(): string {
-    const key = showKey();
-    try {
-      const id = sessionStorage.getItem(key) ?? crypto.randomUUID();
-      sessionStorage.setItem(key, id);
-      return id;
-    } catch {
-      return crypto.randomUUID();
-    }
-  }
-  function showKey() {
-    return 'fp-presentations-show:' + doc.id;
-  }
   function send(message: { type: 'hello' | 'state' | 'end' | 'nav' | 'jump' | 'blank'; [field: string]: unknown }) {
     channel?.postMessage({ ...message, docId: doc.id });
   }
   function broadcast() {
-    send({ type: 'state', step: ctl.cue.step, ended: ctl.ended, slideId: ctl.slide?.id, blank });
+    if (!session) return;
+    const state = { step: ctl.cue.step, ended: ctl.ended, slideId: ctl.slide?.id, blank };
+    saveShow(doc.id, { ...state, id: session });
+    send({ type: 'state', ...state });
   }
   $effect(() => {
     void ctl.cue.key;
@@ -145,7 +142,7 @@
   function exit() {
     if (!follower) {
       send({ type: 'end' });
-      try { sessionStorage.removeItem(showKey()); } catch { /* Storage is optional. */ }
+      if (session) saveShow(doc.id);
     }
     onexit(ctl.slide?.id);
   }

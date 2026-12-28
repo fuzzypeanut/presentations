@@ -86,7 +86,7 @@ class EditorState {
   dialog = $state<{ kind: DialogKind; data?: any } | null>(null);
   menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   toasts = $state<Toast[]>([]);
-  presenting = $state<{ mode: 'show' | 'presenter'; index: number } | null>(null);
+  presenting = $state<{ mode: 'show' | 'presenter'; index: number; resume?: boolean } | null>(null);
   preview = $state<{ slideId: string; kind: 'transition' | 'animation'; key: number } | null>(null);
   focusArea: 'canvas' | 'slides' | 'notes' | 'other' = 'canvas';
   readOnly = $state(false);

@@ -208,15 +208,23 @@ const cases = {
     await presenter.getByRole('button', {name:'Unblank'}).click(); await jump(presenter, 4);
     await windows([presenter, again], four, 'after unblanking');
   },
-  async 'S5 a presenter window that was reloaded takes its audience window back'() {
+  async 'S5 a reloaded presenter window continues its show with the open audience window'() {
     const {presenter, audience, pair, next} = await show();
-    await next(); await windows(pair, two, 'before the reload');
+    await next(); await next();
+    await presenter.getByRole('button', {name:'Black screen'}).click();
+    const expected = at('two', ['step-a', 'text-two'], {blank:'black'});
+    await windows(pair, expected, 'before the reload');
     await presenter.reload();
-    await present(presenter);
-    await windows(pair, one, 'after the reload');
-    await next(); await windows(pair, two, 'next');
+    await presenter.locator('.show.presenter').waitFor();
+    await windows(pair, expected, 'after the reload');
+    await presenter.getByRole('button', {name:'Unblank'}).click();
+    await next(); await windows(pair, at('two', ['step-a', 'step-b', 'text-two']), 'next');
     await presenter.getByTestId('show-exit').click();
     await eventually(async () => assert.ok(audience.isClosed()), 'the end closes the audience window');
+    await presenter.reload();
+    await presenter.locator('[data-testid=app][data-ready=true]').waitFor();
+    await presenter.waitForTimeout(300);
+    assert.equal(await presenter.locator('.show').count(), 0, 'an ended show started again');
   },
   async 'S6 the show continues in both windows while the service is away'() {
     const {service, presenter, pair, next} = await show();

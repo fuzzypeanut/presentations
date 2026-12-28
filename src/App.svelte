@@ -21,13 +21,15 @@
   import StatusBar from './ui/StatusBar.svelte';
   import Slideshow from './show/Slideshow.svelte';
   import PreviewOverlay from './show/PreviewOverlay.svelte';
+  import { savedShow } from './show/session';
 
   import ReviewPanel from './native/ReviewPanel.svelte';
   import { untilAvailable } from './native/availability';
   import type { LocalDraftJournal, RecoveredDraft } from './native/drafts';
   import type { HostedPresentations, Peer, Role } from './native/services';
 
-  let { hostedId, service, audienceMode = false }: { hostedId?: string; service?: HostedPresentations; audienceMode?: boolean } = $props();
+  let { hostedId, service, audienceMode = false, reloaded = false }:
+    { hostedId?: string; service?: HostedPresentations; audienceMode?: boolean; reloaded?: boolean } = $props();
   let role = $state<Role>('viewer');
   let peers = $state<Peer[]>([]);
   let panel = $state<'sharing' | 'comments' | 'history' | null>(null);
@@ -222,6 +224,7 @@
         A.scheduleSave();
       });
       ready = true;
+      if (reloaded && savedShow(id)) ed.presenting = { mode: 'presenter', index: 0, resume: true };
       if (!ed.readOnly) void prepareDraft(hostedId, service);
       void synchronize(hostedId, service);
       return;
@@ -370,7 +373,7 @@
     <Overlays />
   </div>
   {#if ed.presenting}
-    <Slideshow doc={ed.doc} mode={ed.presenting.mode} startSlideId={showStart} onexit={endShow} />
+    <Slideshow doc={ed.doc} mode={ed.presenting.mode} startSlideId={showStart} resume={ed.presenting.resume} onexit={endShow} />
   {/if}
   <PrintView />
 {/if}
