@@ -111,6 +111,7 @@
         aria-multiselectable="true"
         onkeydown={onKey}
         onfocus={() => (ed.focusArea = 'slides')}
+        onfocusout={(e) => { if (e.relatedTarget && !e.currentTarget.contains(e.relatedTarget as Node)) ed.focusArea = 'other'; }}
       >
         {#each ed.doc.slides as slide, i (slide.id)}
           {#if drag?.active && drag.index === i}<div class="drop-line"></div>{/if}

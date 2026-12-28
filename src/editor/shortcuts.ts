@@ -25,14 +25,22 @@ function goRelativeSlide(delta: number) {
   ed.goToSlide(ed.doc.slides[i].id);
 }
 
-/** Selects the next object. After the last one it clears the selection and returns false. */
+/** Selects the next object. After the last one it keeps the selection, for the toolbar, and returns false. */
 function cycleSelection(delta: number): boolean {
   const els = ed.elements;
   const cur = ed.selection.length ? els.findIndex((e) => e.id === ed.selection[ed.selection.length - 1]) : delta > 0 ? -1 : els.length;
   const next = els[cur + delta];
-  ed.select(next ? [next.id] : []);
+  if (next) ed.select([next.id]);
   return !!next;
 }
+
+const canvas = () => document.querySelector<HTMLElement>('[data-testid="canvas"]');
+/** Keys that edit the selected object belong to it only here. A focused button or list keeps its own (WCAG 2.1.1, 2.1.4). */
+const onCanvas = (target: EventTarget | null) => target === document.body || !!canvas()?.contains(target as Node | null);
+/** Keys that remove, move or deselect: on the canvas or in the slide list, and not while a menu or popover is open. */
+const onSelection = (target: EventTarget | null) =>
+  !document.querySelector('.menubar-pop, .present-pop, .popover-body') &&
+  (onCanvas(target) || (ed.focusArea === 'slides' && !!document.querySelector('[data-testid="slide-list"] [role="listbox"]')?.contains(target as Node | null)));
 
 /** Text formatting shortcuts shared by text editing and object selection. */
 function textShortcut(e: KeyboardEvent): boolean {
@@ -86,6 +94,13 @@ export function handleKeydown(e: KeyboardEvent) {
   if (mod && !e.shiftKey && lower === 'o') {
     e.preventDefault();
     A.openFile();
+    return;
+  }
+  if (key === 'F6' && !mod && !e.shiftKey && !e.altKey && (target === document.body || document.querySelector('.app-shell')?.contains(target as Node | null))) {
+    // To the toolbar and back with the same selection, or to the same place in the text.
+    e.preventDefault();
+    if (onCanvas(target) || inTextEditor(target)) document.querySelector<HTMLElement>('.toolbar button:not(:disabled)')?.focus();
+    else if (!ed.focusText()) canvas()?.focus({ preventScroll: true });
     return;
   }
   if (key === 'F5' && !mod) {
@@ -233,6 +248,13 @@ export function handleKeydown(e: KeyboardEvent) {
   }
   if (mod) return;
 
+  if (key === 'Escape' && !document.querySelector('.menubar-pop, .present-pop, .popover-body') && (ed.tool.kind !== 'select' || ed.cropping)) {
+    // Started from the toolbar, so it can be stopped there too.
+    if (ed.tool.kind !== 'select') ed.tool = { kind: 'select' };
+    else ed.cropping = null;
+    return;
+  }
+  if (key !== 'Tab' && !onSelection(target)) return;
   if (key === 'Delete' || key === 'Backspace') {
     e.preventDefault();
     if (slidesFocus) A.deleteSlides();
@@ -240,9 +262,7 @@ export function handleKeydown(e: KeyboardEvent) {
     return;
   }
   if (key === 'Escape') {
-    if (ed.tool.kind !== 'select') ed.tool = { kind: 'select' };
-    else if (ed.cropping) ed.cropping = null;
-    else ed.select([]);
+    ed.select([]);
     return;
   }
   if (slidesFocus) return; // the slide list handles its own arrows
@@ -264,10 +284,10 @@ export function handleKeydown(e: KeyboardEvent) {
   }
   if (key === 'Tab') {
     // On the canvas, Tab goes through the objects and then leaves. Everywhere else it is the browser's (WCAG 2.1.2).
-    const onCanvas = (target as HTMLElement | null)?.closest?.('[data-testid="canvas"]') || (target === document.body && ed.selection.length);
-    if (onCanvas && cycleSelection(e.shiftKey ? -1 : 1)) e.preventDefault();
+    if (onCanvas(target) && (target !== document.body || ed.selection.length) && cycleSelection(e.shiftKey ? -1 : 1)) e.preventDefault();
     return;
   }
+  if (!onCanvas(target)) return;
   const one = ed.selected.length === 1 ? ed.selected[0] : null;
   if (!one || one.locked) return;
   if (key === 'Enter' || key === 'F2') {
@@ -291,6 +311,8 @@ export function handleKeydown(e: KeyboardEvent) {
 export function handleCopy(e: ClipboardEvent, cut = false) {
   if (overlayOpen() || isFormField(e.target) || inTextEditor(e.target)) return;
   if (ed.focusArea === 'notes') return;
+  // The event names the place of the text selection, not the focused button.
+  if (cut && !onSelection(document.activeElement)) return;
   const payload = cut ? A.cut() : A.copy();
   if (!payload || !e.clipboardData) return;
   e.preventDefault();
@@ -337,17 +359,30 @@ export async function handlePaste(e: ClipboardEvent) {
   A.paste();
 }
 
+/**
+ * A click on a button of the editor's bars and panels leaves the focus where it was, so that the canvas keys keep working.
+ * A field gives its focus up instead, which stores its value.
+ */
+function keepFocus(e: MouseEvent) {
+  const button = (e.target as Element | null)?.closest?.('button');
+  if (e.defaultPrevented || !button?.closest('.titlebar, .toolbar, .collaboration, .workspace, .statusbar') || button.closest('.popover-body')) return;
+  if (isFormField(document.activeElement)) (document.activeElement as HTMLElement).blur();
+  e.preventDefault();
+}
+
 export function installShortcuts(): () => void {
   const kd = (e: KeyboardEvent) => handleKeydown(e);
   const cp = (e: ClipboardEvent) => handleCopy(e);
   const ct = (e: ClipboardEvent) => handleCopy(e, true);
   const ps = (e: ClipboardEvent) => void handlePaste(e);
   window.addEventListener('keydown', kd);
+  document.addEventListener('mousedown', keepFocus);
   document.addEventListener('copy', cp);
   document.addEventListener('cut', ct);
   document.addEventListener('paste', ps);
   return () => {
     window.removeEventListener('keydown', kd);
+    document.removeEventListener('mousedown', keepFocus);
     document.removeEventListener('copy', cp);
     document.removeEventListener('cut', ct);
     document.removeEventListener('paste', ps);

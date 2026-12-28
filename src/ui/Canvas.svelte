@@ -618,9 +618,11 @@
   });
   const siteEl = $derived(sitesFor ? elements.find((x) => x.id === sitesFor) : null);
   const R = (v: number) => Math.round(v * 100) / 100;
+  const keysHelp = $props.id();
 </script>
 
 <div class="canvas-wrap" class:rulers={ed.ui.rulers}>
+  <span id={keysHelp} hidden>Tab selects the next object. F6 goes to the toolbar and back and keeps the selection.</span>
   {#if ed.ui.rulers}
     <div class="ruler-corner"></div>
     <Ruler length={areaW} origin={hostX - scroll.x} zoom={z} slideLength={W} highlight={rulerHL?.x ?? null} onstartguide={(e) => startGuideFromRuler('x', e)} />
@@ -636,6 +638,7 @@
     tabindex="0"
     role="application"
     aria-label="Slide editor canvas"
+    aria-describedby={keysHelp}
     data-testid="canvas"
     onpointerdown={onPointerDown}
     ondblclick={onDblClick}
