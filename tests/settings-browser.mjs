@@ -11,7 +11,9 @@ async function open() {
   const page = await context.newPage();
   await page.route('https://fixture.test/**', route => route.request().url().endsWith('main.js')
     ? route.fulfill({path:'/dist/main.js',contentType:'text/javascript'})
-    : route.fulfill({contentType:'text/html',body:'<main></main>'}));
+    // The Shell's policy, from components/gateway/src/browser.rs in the platform.
+    : route.fulfill({contentType:'text/html',body:'<main></main>',headers:{'content-security-policy':
+      "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}}));
   await page.exposeFunction('settings', (path, body) => {
     if (path === '/settings/effective') {
       return {values:Object.fromEntries(Object.entries(snapshot.values).map(([k,value]) => [k,{value,source:'personal'}]))};
@@ -137,6 +139,13 @@ try {
   const first = await open();
   await first.evaluate(([key,value]) => localStorage.setItem(key,value), legacy);
   await mount(first);
+  const fonts = () => first.evaluate(() => Promise.all(['400 16px Roboto', 'italic 400 16px Roboto', '700 16px Lato',
+    '700 16px "Source Code Pro"'].map(async font => (await document.fonts.load(font)).map(face => face.status).join())));
+  assert.deepEqual(await fonts(), Array(4).fill('loaded'), 'the bundled fonts did not load under the Shell policy');
+  await first.evaluate(() => window.instance.unmount());
+  assert.equal(await first.evaluate(() => document.fonts.size), 0);
+  await mount(first);
+  console.log('PASS the bundled fonts load under the content security policy of the Shell and leave with the application');
   assert.deepEqual(writes, [{[key]: choice}]);
   assert.equal(await first.evaluate(k => localStorage.getItem(k), legacy[0]), null);
   const second = await open();
