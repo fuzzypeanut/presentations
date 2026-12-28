@@ -24,6 +24,7 @@ class Service {
   answer(path, method, body) {
     if (path === '/settings/effective') return {values:{}};
     if (path.startsWith('/settings/')) return {revision:0, values:{}};
+    if (this.silent) return new Promise(() => {});
     if (this.status) return refusal(this.status);
     const query = new URLSearchParams(path.split('?')[1]);
     const input = body && JSON.parse(body);
@@ -52,12 +53,17 @@ class Service {
 // navigation inside the workspace, which does not load the page again. Other applications are empty pages.
 const shell = `<main></main><script type="module">
   import {mount} from '/main.js';
+  // Before the Shell reloads the page it stops the application's requests and then closes it.
+  let stop;
+  const stopped = new Promise((_, reject) => { stop = () => reject(new DOMException('Application closed', 'AbortError')); });
+  stopped.catch(() => {});
+  window.leave = async () => { stop(); await window.instance.unmount(); };
   const open = async () => {
   const [, , organization, application, ...rest] = location.pathname.split('/');
   window.instance = application === '${plugin}' && await mount(document.querySelector('main'), {
     organization, location:'/' + rest.join('/') + location.search, user:{actorId:'one'}, navigate:() => false,
     async request(path, options) {
-      const answer = await window.service(path, options?.method ?? 'GET', options?.body ?? null);
+      const answer = await Promise.race([window.service(path, options?.method ?? 'GET', options?.body ?? null), stopped]);
       if (answer?.refused) throw Object.assign(new Error('refused'), {status:answer.refused});
       return answer;
     },
@@ -368,6 +374,19 @@ const cases = {
     await eventually(async () => { for (const page of pair) assert.equal((await state(page)).slide, null); }, 'no slide is left', limit);
     hide(['one'], false);
     await eventually(async () => { for (const page of pair) assert.deepEqual(await state(page), one); }, 'the slide that is shown again', limit);
+  },
+  async 'S15 the show continues when the page is reloaded again while the presentation is loading'() {
+    const {service, presenter, pair, next} = await show();
+    await next(); await windows(pair, two, 'before the reloads');
+    service.silent = true;
+    await presenter.reload();
+    await presenter.waitForFunction(() => window.instance);
+    await presenter.waitForTimeout(300);
+    await presenter.evaluate(() => window.leave());
+    service.silent = false;
+    await presenter.reload();
+    await presenter.locator('.show.presenter').waitFor();
+    await windows(pair, two, 'after the second reload');
   },
 };
 let failed = 0;

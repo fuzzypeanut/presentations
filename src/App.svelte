@@ -212,7 +212,11 @@
       const [id, client] = [hostedId, service];
       // The page may have been reloaded because the service is away. Keep loading until it is back.
       const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active)
-        .catch(refusal => { saveShow(id); throw refusal; });
+        .catch(refusal => {
+          // Only a refusal ends the show. A second reload of the page also stops these requests, and then it goes on.
+          if ([401, 403, 404].includes(refusal?.status)) saveShow(id);
+          throw refusal;
+        });
       if (!active) return;
       if (!doc) throw new Error('Presentation unavailable.');
       ed.replaceDoc(doc);
