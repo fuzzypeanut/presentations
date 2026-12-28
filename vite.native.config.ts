@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import { svelte } from '@sveltejs/vite-plugin-svelte';
+import { notices } from './notices.mjs';
 
 export default defineConfig({
   base: './',
@@ -17,7 +18,7 @@ export default defineConfig({
       delete bundle[styles[0].fileName];
       if (Object.keys(bundle).length !== 1) throw new Error('Unexpected unsigned asset');
     },
-  }],
+  }, notices()],
   build: {
     outDir: 'dist-native',
     target: 'es2022',
