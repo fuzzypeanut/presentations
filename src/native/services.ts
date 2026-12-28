@@ -2,7 +2,7 @@ import type { DocumentSummary, PersistenceAdapter, RevisionHistoryAdapter } from
 import { createPresentation } from '../model/defaults';
 import { normalize, normalizeSlide, pruneAssets } from '../model/serialize';
 import { mergePresentations } from './merge';
-import { transient } from './availability';
+import { transient, watched } from './availability';
 import { LocalDraftJournal } from './drafts';
 import type { Asset, Presentation, Slide } from '../model/types';
 
@@ -87,7 +87,11 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
   private selections = new Map<string, Selection>();
   private queue = Promise.resolve();
 
-  constructor(private readonly request: Request, private readonly organization: string, private readonly actor: string) {}
+  private readonly request: Request;
+
+  constructor(request: Request, private readonly organization: string, private readonly actor: string) {
+    this.request = watched(request);
+  }
 
   draft(id: string, onError: (failed: boolean) => void) {
     return new LocalDraftJournal(this.request, this.organization, this.actor, id, onError);
@@ -320,7 +324,8 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
         : {revision: from.revision, doc: from.doc, seen: doc, behind: revision});
       this.attempts.delete(doc.id);
     } catch (failure) {
-      if (!transient(failure)) this.attempts.delete(doc.id);
+      // After an answer that cannot be read, the write may be stored. Its request identifiers are then used again.
+      if (!transient(failure) && !(failure instanceof TypeError)) this.attempts.delete(doc.id);
       throw failure;
     }
   }
