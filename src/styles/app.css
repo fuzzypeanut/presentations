@@ -34,6 +34,11 @@ button {
 [data-testid='canvas']:focus-visible {
   outline: none;
 }
+/* With nothing selected, only a frame shows that the canvas has the focus. */
+[data-testid='canvas'].empty:focus-visible {
+  outline: 2px solid var(--c-accent);
+  outline-offset: -2px;
+}
 
 .btn {
   display: inline-flex;
@@ -121,7 +126,8 @@ select.input {
   min-width: 0;
 }
 .input:focus {
-  outline: none;
+  /* Shown with forced colors, where the border color does not change. */
+  outline: 2px solid transparent;
   border-color: var(--c-accent);
 }
 textarea.input {

@@ -174,6 +174,39 @@ test.describe('object editing', () => {
     expect(lineId).toBeTruthy();
   });
 
+  test('the keyboard leaves the canvas and dialogs', async ({ app }) => {
+    await openApp(app);
+    const canvas = app.getByTestId('canvas');
+    const file = app.getByTestId('menu-file');
+    await file.focus();
+    await app.keyboard.press('Tab');
+    await expect(app.getByTestId('menu-edit')).toBeFocused();
+
+    const count = await ed(app, (e) => e.elements.length);
+    expect(count).toBeGreaterThan(1);
+    await canvas.focus();
+    await app.keyboard.press('Escape');
+    for (let i = 0; i < count; i++) {
+      await app.keyboard.press('Tab');
+      await expect(canvas).toBeFocused();
+      expect(await ed(app, (e) => e.elements.findIndex((x: any) => x.id === e.selection[0]))).toBe(i);
+    }
+    await app.keyboard.press('Tab');
+    await expect(canvas).not.toBeFocused();
+    expect(await ed(app, (e) => e.selection.length)).toBe(0);
+
+    await menu(app, 'file', '#menu-page-setup');
+    const dialog = app.getByRole('dialog', { name: 'Page setup' });
+    await expect(app.getByTestId('page-size')).toBeFocused();
+    for (let i = 0; i < 12; i++) {
+      await app.keyboard.press(i < 6 ? 'Tab' : 'Shift+Tab');
+      expect(await dialog.evaluate((el) => el.contains(document.activeElement))).toBe(true);
+    }
+    await app.keyboard.press('Escape');
+    await expect(dialog).toBeHidden();
+    await expect(file).toBeFocused();
+  });
+
   test('tables: type in cells, add rows; charts: edit data', async ({ app }) => {
     await blankSlide(app);
     await menu(app, 'insert', 'Table', '#insert-table-3x3');

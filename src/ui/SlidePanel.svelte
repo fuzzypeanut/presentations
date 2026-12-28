@@ -102,73 +102,75 @@
 
 <aside class="filmstrip" bind:clientWidth={panelW} aria-label={ed.mode === 'master' ? 'Master and layouts' : 'Slides'}>
   {#if ed.mode === 'slides'}
-    <div
-      class="list"
-      bind:this={list}
-      role="listbox"
-      tabindex="0"
-      aria-label="Slides"
-      aria-multiselectable="true"
-      data-testid="slide-list"
-      onkeydown={onKey}
-      onfocus={() => (ed.focusArea = 'slides')}
-    >
-      {#each ed.doc.slides as slide, i (slide.id)}
-        {#if drag?.active && drag.index === i}<div class="drop-line"></div>{/if}
-        <div
-          class="item"
-          class:current={slide.id === ed.currentSlideId}
-          class:selected={ed.selectedSlideIds.includes(slide.id)}
-          class:hidden={slide.hidden}
-          class:dragging={drag?.active && drag.ids.includes(slide.id)}
-          data-slide-index={i}
-          data-testid="thumb"
-          role="option"
-          tabindex="-1"
-          aria-selected={ed.selectedSlideIds.includes(slide.id)}
-          aria-label="Slide {i + 1}{slide.hidden ? ' (skipped)' : ''}"
-          onpointerdown={(e) => onDown(e, slide.id)}
-          onpointermove={onMove}
-          onpointerup={(e) => onUp(e, slide.id)}
-          oncontextmenu={(e) => { e.preventDefault(); ed.focusArea = 'slides'; ed.openMenu(e.clientX, e.clientY, slideContextMenu()); }}
-        >
-          <div class="num">
-            {i + 1}
-            {#if slide.hidden}<span title="Skipped in slideshow"><Icon name="eyeOff" size={14} /></span>{/if}
-            {#if slide.transition.type !== 'none' || slide.animations.length}<span class="motion" title="Has transition or animation"><Icon name="animate" size={12} /></span>{/if}
+    <div class="list" bind:this={list} data-testid="slide-list">
+      <div
+        class="slides"
+        role="listbox"
+        tabindex="0"
+        aria-label="Slides"
+        aria-multiselectable="true"
+        onkeydown={onKey}
+        onfocus={() => (ed.focusArea = 'slides')}
+      >
+        {#each ed.doc.slides as slide, i (slide.id)}
+          {#if drag?.active && drag.index === i}<div class="drop-line"></div>{/if}
+          <div
+            class="item"
+            class:current={slide.id === ed.currentSlideId}
+            class:selected={ed.selectedSlideIds.includes(slide.id)}
+            class:hidden={slide.hidden}
+            class:dragging={drag?.active && drag.ids.includes(slide.id)}
+            data-slide-index={i}
+            data-testid="thumb"
+            role="option"
+            tabindex="-1"
+            aria-selected={ed.selectedSlideIds.includes(slide.id)}
+            aria-label="Slide {i + 1}{slide.hidden ? ' (skipped)' : ''}"
+            onpointerdown={(e) => onDown(e, slide.id)}
+            onpointermove={onMove}
+            onpointerup={(e) => onUp(e, slide.id)}
+            oncontextmenu={(e) => { e.preventDefault(); ed.focusArea = 'slides'; ed.openMenu(e.clientX, e.clientY, slideContextMenu()); }}
+          >
+            <div class="num">
+              {i + 1}
+              {#if slide.hidden}<span title="Skipped in slideshow"><Icon name="eyeOff" size={14} /></span>{/if}
+              {#if slide.transition.type !== 'none' || slide.animations.length}<span class="motion" title="Has transition or animation"><Icon name="animate" size={12} /></span>{/if}
+            </div>
+            <div class="thumb">
+              <LazySlide doc={ed.doc} {slide} width={thumbW} />
+            </div>
           </div>
-          <div class="thumb">
-            <LazySlide doc={ed.doc} {slide} width={thumbW} />
-          </div>
-        </div>
-      {/each}
-      {#if drag?.active && drag.index >= ed.doc.slides.length}<div class="drop-line"></div>{/if}
+        {/each}
+        {#if drag?.active && drag.index >= ed.doc.slides.length}<div class="drop-line"></div>{/if}
+      </div>
       <button class="add" onclick={() => A.newSlide()} data-testid="add-slide" title="New slide (Ctrl+M)"><Icon name="plus" size={16} /> New slide</button>
     </div>
   {:else}
-    <div class="list" role="listbox" tabindex="0" aria-label="Master and layouts">
-      {#each ed.doc.masters as m (m.id)}
-        <div class="item" class:current={ed.masterTarget?.kind === 'master' && ed.masterTarget.id === m.id} role="option" tabindex="-1" aria-selected={ed.masterTarget?.id === m.id}
-          data-testid="master-thumb"
-          onclick={() => A.enterMaster({ kind: 'master', id: m.id })} onkeydown={() => {}}>
-          <div class="num">M</div>
-          <div class="thumb"><LazySlide doc={ed.doc} target={{ kind: 'master', id: m.id }} width={thumbW} prompts /><div class="cap">{m.name}</div></div>
-        </div>
-      {/each}
-      {#each ed.doc.layouts as l (l.id)}
-        {@const used = ed.doc.slides.filter((s) => s.layoutId === l.id).length}
-        <div class="item layout" class:current={ed.masterTarget?.kind === 'layout' && ed.masterTarget.id === l.id} role="option" tabindex="-1" aria-selected={ed.masterTarget?.id === l.id}
-          data-testid="layout-thumb"
-          onclick={() => A.enterMaster({ kind: 'layout', id: l.id })} onkeydown={() => {}}
-          oncontextmenu={(e) => { e.preventDefault(); ed.openMenu(e.clientX, e.clientY, [
-            { label: 'Duplicate layout', action: () => { A.enterMaster({ kind: 'layout', id: l.id }); A.addLayout(); } },
-            { label: 'Rename layout', action: () => (ed.dialog = { kind: 'rename', data: { layoutId: l.id } }) },
-            { label: 'Delete layout', action: () => A.deleteLayout(l.id), disabled: ed.doc.layouts.length < 2 },
-          ]); }}>
-          <div class="num"></div>
-          <div class="thumb"><LazySlide doc={ed.doc} target={{ kind: 'layout', id: l.id }} width={thumbW} prompts /><div class="cap">{l.name} · {used} {used === 1 ? 'slide' : 'slides'}</div></div>
-        </div>
-      {/each}
+    <div class="list">
+      <div class="slides" role="listbox" tabindex="0" aria-label="Master and layouts">
+        {#each ed.doc.masters as m (m.id)}
+          <div class="item" class:current={ed.masterTarget?.kind === 'master' && ed.masterTarget.id === m.id} role="option" tabindex="-1" aria-selected={ed.masterTarget?.id === m.id}
+            data-testid="master-thumb"
+            onclick={() => A.enterMaster({ kind: 'master', id: m.id })} onkeydown={() => {}}>
+            <div class="num">M</div>
+            <div class="thumb"><LazySlide doc={ed.doc} target={{ kind: 'master', id: m.id }} width={thumbW} prompts /><div class="cap">{m.name}</div></div>
+          </div>
+        {/each}
+        {#each ed.doc.layouts as l (l.id)}
+          {@const used = ed.doc.slides.filter((s) => s.layoutId === l.id).length}
+          <div class="item layout" class:current={ed.masterTarget?.kind === 'layout' && ed.masterTarget.id === l.id} role="option" tabindex="-1" aria-selected={ed.masterTarget?.id === l.id}
+            data-testid="layout-thumb"
+            onclick={() => A.enterMaster({ kind: 'layout', id: l.id })} onkeydown={() => {}}
+            oncontextmenu={(e) => { e.preventDefault(); ed.openMenu(e.clientX, e.clientY, [
+              { label: 'Duplicate layout', action: () => { A.enterMaster({ kind: 'layout', id: l.id }); A.addLayout(); } },
+              { label: 'Rename layout', action: () => (ed.dialog = { kind: 'rename', data: { layoutId: l.id } }) },
+              { label: 'Delete layout', action: () => A.deleteLayout(l.id), disabled: ed.doc.layouts.length < 2 },
+            ]); }}>
+            <div class="num"></div>
+            <div class="thumb"><LazySlide doc={ed.doc} target={{ kind: 'layout', id: l.id }} width={thumbW} prompts /><div class="cap">{l.name} · {used} {used === 1 ? 'slide' : 'slides'}</div></div>
+          </div>
+        {/each}
+      </div>
       <button class="add" onclick={() => A.addLayout()} data-testid="add-layout"><Icon name="plus" size={16} /> New layout</button>
     </div>
   {/if}
@@ -188,7 +190,9 @@
     flex: 1;
     overflow-y: auto;
     padding: var(--sp-3) var(--sp-3) var(--sp-8) 0;
-    outline: none;
+  }
+  .slides {
+    outline-offset: -2px;
   }
   .item {
     display: flex;
@@ -226,7 +230,7 @@
   .item.current .thumb {
     border-color: var(--c-accent);
   }
-  .list:focus-visible .item.current .thumb {
+  .slides:focus-visible .item.current .thumb {
     box-shadow: 0 0 0 2px var(--c-accent);
   }
   .item.hidden .thumb {

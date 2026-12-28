@@ -201,7 +201,7 @@
     ['Nudge', 'Arrow keys (Shift: 10 px)'],
     ['Edit text of selected shape', 'Enter or start typing'],
     ['Stop editing / deselect', 'Esc'],
-    ['Next object', 'Tab / Shift+Tab'],
+    ['Next object, then leave the canvas', 'Tab / Shift+Tab'],
     ['Bold / italic / underline', `${MOD}B / ${MOD}I / ${MOD}U`],
     ['Link', `${MOD}K`],
     ['Align left / centre / right', `${MOD}Shift+L / E / R`],
@@ -228,6 +228,16 @@
       e.stopPropagation();
       close();
     }
+    if (e.key === 'Tab') {
+      const dialog = (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[role="dialog"]')!;
+      const stops = [...dialog.querySelectorAll<HTMLElement>('button, input, select, textarea, a[href], [tabindex="0"]')]
+        .filter((x) => !x.matches(':disabled') && x.getClientRects().length > 0);
+      const [from, to] = e.shiftKey ? [stops[0], stops.at(-1)] : [stops.at(-1), stops[0]];
+      if (to && document.activeElement === from) {
+        e.preventDefault();
+        to.focus();
+      }
+    }
   }
   const fmtDate = (s: string) => {
     try {
@@ -238,6 +248,14 @@
   };
   const focusFirst = (node: HTMLElement) => {
     queueMicrotask(() => node.querySelector<HTMLElement>('input, select, textarea, button.primary')?.focus());
+    const opener = document.activeElement;
+    return {
+      destroy() {
+        // A menu that opened the dialog is gone; the canvas then takes the focus.
+        const back = opener !== document.body && opener?.isConnected ? opener : document.querySelector('[data-testid="canvas"]');
+        queueMicrotask(() => { if (document.activeElement === document.body) (back as HTMLElement | null)?.focus({ preventScroll: true }); });
+      },
+    };
   };
 </script>
 

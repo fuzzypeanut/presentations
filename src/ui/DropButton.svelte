@@ -32,7 +32,7 @@
     class="icon-btn"
     class:on={open}
     title={label}
-    aria-label={label}
+    aria-label={text ? `${label}: ${text}` : label}
     aria-haspopup="menu"
     data-testid={testId}
     {disabled}

@@ -25,12 +25,13 @@ function goRelativeSlide(delta: number) {
   ed.goToSlide(ed.doc.slides[i].id);
 }
 
-function cycleSelection(delta: number) {
+/** Selects the next object. After the last one it clears the selection and returns false. */
+function cycleSelection(delta: number): boolean {
   const els = ed.elements;
-  if (!els.length) return;
-  const cur = ed.selection.length ? els.findIndex((e) => e.id === ed.selection[ed.selection.length - 1]) : -1;
-  const next = (cur + delta + els.length) % els.length;
-  ed.select([els[next].id]);
+  const cur = ed.selection.length ? els.findIndex((e) => e.id === ed.selection[ed.selection.length - 1]) : delta > 0 ? -1 : els.length;
+  const next = els[cur + delta];
+  ed.select(next ? [next.id] : []);
+  return !!next;
 }
 
 /** Text formatting shortcuts shared by text editing and object selection. */
@@ -262,8 +263,9 @@ export function handleKeydown(e: KeyboardEvent) {
     return;
   }
   if (key === 'Tab') {
-    e.preventDefault();
-    cycleSelection(e.shiftKey ? -1 : 1);
+    // On the canvas, Tab goes through the objects and then leaves. Everywhere else it is the browser's (WCAG 2.1.2).
+    const onCanvas = (target as HTMLElement | null)?.closest?.('[data-testid="canvas"]') || (target === document.body && ed.selection.length);
+    if (onCanvas && cycleSelection(e.shiftKey ? -1 : 1)) e.preventDefault();
     return;
   }
   const one = ed.selected.length === 1 ? ed.selected[0] : null;
