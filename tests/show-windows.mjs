@@ -48,11 +48,13 @@ class Service {
   }
 }
 
-// The simulated workspace mounts the application for the address of the window, as the Shell does.
+// The simulated workspace mounts the application for the address of the window, as the Shell does. `enter` is a member's
+// navigation inside the workspace, which does not load the page again. Other applications are empty pages.
 const shell = `<main></main><script type="module">
   import {mount} from '/main.js';
-  const [, , organization, , ...rest] = location.pathname.split('/');
-  window.instance = await mount(document.querySelector('main'), {
+  const open = async () => {
+  const [, , organization, application, ...rest] = location.pathname.split('/');
+  window.instance = application === '${plugin}' && await mount(document.querySelector('main'), {
     organization, location:'/' + rest.join('/') + location.search, user:{actorId:'one'}, navigate:() => false,
     async request(path, options) {
       const answer = await window.service(path, options?.method ?? 'GET', options?.body ?? null);
@@ -60,6 +62,13 @@ const shell = `<main></main><script type="module">
       return answer;
     },
   });
+  };
+  window.enter = async path => {
+    await window.instance?.unmount?.();
+    history.pushState(null, '', path);
+    await open();
+  };
+  await open();
 </script>`;
 
 async function member(service) {
@@ -161,6 +170,11 @@ async function show() {
     previous:() => presenter.getByTestId('presenter-prev').click()};
 }
 const jump = (presenter, slide) => presenter.getByRole('button', {name:'Go to slide ' + slide, exact:true}).click();
+const uninvited = async page => {
+  await page.locator('[data-testid=app][data-ready=true]').waitFor();
+  await page.waitForTimeout(500);
+  assert.equal(await page.locator('.show').count(), 0, 'the presenter view opened by itself');
+};
 const closed = pages => Promise.all(pages.map(page => eventually(async () => {
   if (page.isClosed()) return;
   assert.ok(!(await page.locator('body').innerText()).includes('Content'));
@@ -315,6 +329,45 @@ const cases = {
     });
     await first.presenter.waitForTimeout(300);
     await windows(first.pair, two, 'after foreign messages');
+  },
+  async 'S12 a show whose access ended does not start again when access returns'() {
+    const {service, presenter, pair} = await show();
+    service.status = 403;
+    await closed(pair);
+    service.status = 0;
+    await presenter.reload();
+    await uninvited(presenter);
+    // Also when access ended while the page was being loaded again.
+    await present(presenter);
+    service.status = 404;
+    await presenter.reload();
+    await presenter.waitForTimeout(1500);
+    service.status = 0;
+    await presenter.reload();
+    await uninvited(presenter);
+  },
+  async 'S13 a show that the member left without Exit does not start again'() {
+    const {service, presenter} = await show();
+    const enter = path => presenter.evaluate(path => window.enter(path), path);
+    await enter('/apps/example/org.fuzzypeanut.mail/');
+    await presenter.reload();
+    await enter(address(service.id));
+    await uninvited(presenter);
+    await present(presenter);
+    await enter('/apps/example/org.fuzzypeanut.mail/');
+    await enter(address(service.id));
+    await uninvited(presenter);
+    await presenter.reload();
+    await uninvited(presenter);
+  },
+  async 'S14 the show returns when every slide was hidden and one is shown again'() {
+    const {service, presenter, pair} = await show();
+    await jump(presenter, 5); await windows(pair, five, 'the last slide');
+    const hide = (ids, hidden) => service.set(Object.fromEntries(ids.map(id => ['slide:' + id, {...service.value('slide:' + id), hidden}])));
+    hide(['one', 'two', 'four', 'five'], true);
+    await eventually(async () => { for (const page of pair) assert.equal((await state(page)).slide, null); }, 'no slide is left', limit);
+    hide(['one'], false);
+    await eventually(async () => { for (const page of pair) assert.deepEqual(await state(page), one); }, 'the slide that is shown again', limit);
   },
 };
 let failed = 0;

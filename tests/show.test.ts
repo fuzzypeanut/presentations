@@ -32,6 +32,16 @@ describe('build steps', () => {
 });
 
 describe('slideshow navigation', () => {
+  it('shows a slide again after every slide was hidden', () => {
+    const d = deck();
+    const c = new ShowController(d);
+    c.jump(1);
+    c.setDoc({ ...d, slides: d.slides.map((s) => ({ ...s, hidden: true })) });
+    expect(c.slide).toBeUndefined();
+    c.setDoc({ ...d, slides: d.slides.map((s) => ({ ...s, hidden: s.id !== 's1' })) });
+    expect(c.slide?.id).toBe('s1');
+  });
+
   it('plays the auto step, then clicks, skips hidden slides, ends, and goes back fully built', () => {
     const c = new ShowController(deck());
     expect(c.slides.map((s) => s.id)).toEqual(['s1', 's3']);

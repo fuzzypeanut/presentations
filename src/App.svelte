@@ -21,7 +21,7 @@
   import StatusBar from './ui/StatusBar.svelte';
   import Slideshow from './show/Slideshow.svelte';
   import PreviewOverlay from './show/PreviewOverlay.svelte';
-  import { savedShow } from './show/session';
+  import { savedShow, saveShow } from './show/session';
 
   import ReviewPanel from './native/ReviewPanel.svelte';
   import { untilAvailable } from './native/availability';
@@ -85,6 +85,7 @@
         panel = null;
         disposeChanges?.();
         ed.presenting = null;
+        saveShow(id);
         ed.replaceDoc(createPresentation());
         ed.saveState = 'saved';
         return;
@@ -210,7 +211,8 @@
     if (hostedId && service) {
       const [id, client] = [hostedId, service];
       // The page may have been reloaded because the service is away. Keep loading until it is back.
-      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active);
+      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active)
+        .catch(refusal => { saveShow(id); throw refusal; });
       if (!active) return;
       if (!doc) throw new Error('Presentation unavailable.');
       ed.replaceDoc(doc);
@@ -224,7 +226,8 @@
         A.scheduleSave();
       });
       ready = true;
-      if (reloaded && savedShow(id)) ed.presenting = { mode: 'presenter', index: 0, resume: true };
+      if (!reloaded) saveShow(id); // The member left that show and opened the presentation again.
+      else if (savedShow(id)) ed.presenting = { mode: 'presenter', index: 0, resume: true };
       if (!ed.readOnly) void prepareDraft(hostedId, service);
       void synchronize(hostedId, service);
       return;

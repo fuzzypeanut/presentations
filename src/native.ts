@@ -90,6 +90,7 @@ export async function mount(target: HTMLElement, context: Context) {
   function dispose() {
     ed.configurePreferences(undefined);
     configureFileHost(undefined);
+    ed.presenting = null;
     if (route) ed.replaceDoc(createPresentation());
     configureAdapters(createLocalAdapters());
     observer.disconnect();

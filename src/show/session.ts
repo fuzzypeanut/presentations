@@ -34,9 +34,13 @@ export function saveShow(docId: string, show?: SavedShow) {
 }
 
 let first = true;
-/** True for the application that a reload of the page opens, and only once: later ones are the member's navigation. */
+/**
+ * True for the application that a reload of the page opens, and only once: later ones are the member's navigation.
+ * This module can load long after another application's page was reloaded, so the reloaded address must be this one.
+ */
 export function openedByReload(): boolean {
-  const reloaded = first && (performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined)?.type === 'reload';
+  const page = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+  const reloaded = first && page?.type === 'reload' && new URL(page.name).pathname === location.pathname;
   first = false;
   return reloaded;
 }

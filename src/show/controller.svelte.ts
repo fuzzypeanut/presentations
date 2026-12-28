@@ -30,10 +30,9 @@ export class ShowController {
   setDoc(doc: Presentation) {
     const cur = this.slides[this.cue.index]?.id;
     this.slides = doc.slides.filter((s) => !s.hidden);
-    if (!cur) return;
     const i = this.slides.findIndex((s) => s.id === cur);
     if (i < 0) {
-      // The slide was deleted or hidden during the show. The one that took its place is shown.
+      // The slide was deleted or hidden during the show, or every slide was. The one that took its place is shown.
       const ended = this.ended;
       this.go(this.cue.index, false);
       this.ended = ended;
