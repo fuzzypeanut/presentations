@@ -1,0 +1,248 @@
+import { isDeepStrictEqual as matches } from 'node:util';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { configureAdapters, createLocalAdapters } from '../src/adapters/local';
+import { configureFileHost, saveNow } from '../src/editor/actions';
+import { ed } from '../src/editor/store.svelte';
+import { createPresentation } from '../src/model/defaults';
+import type { Presentation, Slide } from '../src/model/types';
+import { transient } from '../src/native/availability';
+import { HostedPresentations } from '../src/native/services';
+
+type Stored = { revision: number; body: any };
+const failure = (status: number) => Object.assign(new Error('Request failed.'), { status });
+const copy = <T>(value: T): T => structuredClone(value);
+
+/** The save, read and synchronization rules of backend/decks.rs and backend/delta.rs for one deck. */
+class Server {
+  revision = 0;
+  parts = new Map<string, Stored[]>();
+  receipts = new Map<string, { body: string; revision: number }>();
+  saves = 0;
+  beforeSave?: () => void | Promise<void>;
+  loseResponse = false;
+  offline = false;
+
+  at(key: string, revision = this.revision) {
+    return this.parts.get(key)?.filter(part => part.revision <= revision).at(-1)?.body ?? null;
+  }
+  put(key: string, body: any) {
+    this.parts.set(key, [...this.parts.get(key) ?? [], { revision: this.revision, body: copy(body) }]);
+  }
+  request = async <T>(path: string, options: RequestInit = {}): Promise<T> => {
+    await Promise.resolve();
+    if (this.offline) throw new TypeError('Failed to fetch');
+    const query = new URL(path, 'https://fp.example').searchParams;
+    if (query.has('sync')) {
+      const since = Number(query.get('at') ?? 0);
+      return { revision: this.revision, role: 'editor', peers: [], reset: false,
+        parts: [...this.parts].filter(([, list]) => list.at(-1)!.revision > since).map(([key]) => key) } as T;
+    }
+    if (query.has('part')) return copy(this.at(query.get('part')!, Number(query.get('at')))) as T;
+    if (options.method !== 'POST') return { revision: this.revision, title: this.at('meta').title } as T;
+    const body = String(options.body);
+    const command = JSON.parse(body);
+    const receipt = this.receipts.get(command.requestId);
+    if (receipt) {
+      if (receipt.body !== body) throw failure(409);
+      return { id: command.id, revision: receipt.revision } as T;
+    }
+    if (command.operation === 'save') {
+      this.saves++;
+      await this.beforeSave?.();
+      const expected = Number(new Headers(options.headers).get('If-Match')!.replaceAll('"', ''));
+      for (const part of command.parts) {
+        const base = this.at(part.key, expected), head = copy(this.at(part.key));
+        if (!part.objects) { if (!matches(base, head)) throw failure(412); continue; }
+        part.body = head;
+        for (const { id, value } of part.objects) {
+          const index = head.elements.findIndex((element: any) => element.id === id);
+          if (index < 0 || !matches(base.elements.find((element: any) => element.id === id), head.elements[index])) throw failure(412);
+          head.elements[index] = value;
+        }
+      }
+    }
+    this.revision++;
+    for (const part of command.parts) this.put(part.key, part.body);
+    this.receipts.set(command.requestId, { body, revision: this.revision });
+    if (this.loseResponse) { this.loseResponse = false; throw new TypeError('Failed to fetch'); }
+    return { id: command.id, revision: this.revision } as T;
+  };
+}
+
+/** One edit of one object. */
+function rename(doc: Presentation, slide: number, element: number, name: string): Presentation {
+  const next = copy(doc);
+  (next.slides[slide].elements[element] as any).name = name;
+  return next;
+}
+const nameOf = (doc: Presentation, slide: number, element: number) => (doc.slides[slide].elements[element] as any).name;
+
+async function shared() {
+  const server = new Server();
+  const [ana, ben] = ['ana', 'ben'].map(actor => new HostedPresentations(server.request, 'household', actor));
+  const start = createPresentation();
+  const first = start.slides[0];
+  while (first.elements.length < 2) first.elements.push({ ...copy(first.elements[0]), id: crypto.randomUUID() });
+  start.slides.push({ ...copy(first), id: crypto.randomUUID(), elements: first.elements.map(element => ({ ...copy(element), id: crypto.randomUUID() })) } as Slide);
+  const { id } = await ana.create(start);
+  return { server, id, ana, ben, mine: await ana.load(id), theirs: await ben.load(id) };
+}
+const latest = (server: Server, id: string) => new HostedPresentations(server.request, 'household', 'reader').load(id);
+
+describe('hosted collaboration', () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    configureFileHost(undefined);
+    configureAdapters(createLocalAdapters());
+  });
+
+  it('keeps saving an object that is still being edited while a member edits another one', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    await ben.save(rename(theirs, 0, 1, 'Ben'));
+    let doc = rename(mine, 0, 0, 'Ana 1');
+    await ana.save(doc);
+    // No synchronization happens between a member's own consecutive saves of one object.
+    await ana.save(doc = rename(doc, 0, 0, 'Ana 2'));
+    await ana.save(doc = rename(doc, 0, 0, 'Ana 3'));
+    const stored = await latest(server, id);
+    expect([nameOf(stored, 0, 0), nameOf(stored, 0, 1)]).toEqual(['Ana 3', 'Ben']);
+    const update = await ana.live(id, { slideId: doc.slides[0].id, objectIds: [] });
+    const shown = await ana.refresh(id, update.revision, update.parts, update.reset, () => true);
+    expect([nameOf(shown!, 0, 0), nameOf(shown!, 0, 1)]).toEqual(['Ana 3', 'Ben']);
+  });
+
+  it('stops a save that members keep overtaking, keeps the edit and saves it once they pause', async () => {
+    const { server, id, ana, mine, theirs } = await shared();
+    let others = 0;
+    let doc = theirs;
+    // Another member's change of one slide is committed just before each of these saves, which restructure that slide.
+    server.beforeSave = () => {
+      if (server.saves > 200) throw new Error('The save has no bound.');
+      server.revision++;
+      doc = rename(doc, 1, 1, 'Ben ' + ++others);
+      server.put('slide:' + doc.slides[1].id, doc.slides[1]);
+    };
+    const edited = copy(mine);
+    edited.slides[1].elements.push({ ...copy(edited.slides[1].elements[0]), id: crypto.randomUUID(), name: 'Ana' } as any);
+    const error = await ana.save(edited).catch((problem: unknown) => problem);
+    expect(transient(error)).toBe(true);
+    expect(server.saves).toBeLessThanOrEqual(20);
+    expect((await latest(server, id)).slides[1].elements.some((element: any) => element.name === 'Ana')).toBe(false);
+    server.beforeSave = undefined;
+    await ana.save(edited);
+    const stored = await latest(server, id);
+    expect(nameOf(stored, 1, 1)).toBe('Ben ' + others);
+    expect(stored.slides[1].elements.some((element: any) => element.name === 'Ana')).toBe(true);
+  });
+
+  it('keeps its own save when an update from before that save arrives after it', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    await ben.save(rename(theirs, 0, 1, 'Ben'));
+    const update = await ana.live(id, { slideId: mine.slides[0].id, objectIds: [] });
+    const doc = rename(mine, 0, 0, 'Ana 1');
+    await ana.save(doc);
+    const shown = await ana.refresh(id, update.revision, update.parts, update.reset, () => true) ?? doc;
+    expect(nameOf(shown, 0, 0)).toBe('Ana 1');
+    await ana.save(rename(shown, 0, 0, 'Ana 2'));
+    const stored = await latest(server, id);
+    expect([nameOf(stored, 0, 0), nameOf(stored, 0, 1)]).toEqual(['Ana 2', 'Ben']);
+  });
+
+  it('does not let a restored draft undo a change that the editor has not received', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    let doc = rename(mine, 0, 0, 'Ana 1');
+    // An editor without draftRevision() marks a draft with the revision that it last observed.
+    const draftRevision = () => (ana.draftRevision ?? ana.revision).call(ana, id);
+    await ana.save(doc);
+    expect(draftRevision()).toBe(server.revision);
+    await ben.save(rename(theirs, 0, 1, 'Ben'));
+    // Both saves happen while the member keeps typing, so the editor never receives Ben's change.
+    await ana.save(doc = rename(doc, 0, 0, 'Ana 2'));
+    await ana.save(doc = rename(doc, 0, 0, 'Ana 3'));
+    const draft = { revision: draftRevision(), content: rename(doc, 0, 0, 'Ana 4') };
+    // The page reloads. The editor restores a draft only at the revision that it was made from.
+    const reloaded = new HostedPresentations(server.request, 'household', 'ana');
+    await reloaded.load(id);
+    if (draft.revision === reloaded.revision(id)) await reloaded.save(draft.content);
+    expect(nameOf(await latest(server, id), 0, 1)).toBe('Ben');
+    const update = await ana.live(id, { slideId: doc.slides[0].id, objectIds: [] });
+    await ana.refresh(id, update.revision, update.parts, update.reset, () => true);
+    expect(draftRevision()).toBe(server.revision);
+  });
+
+  it('refuses to delete the last two slides from two sides', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    await ben.save({ ...theirs, slides: [theirs.slides[0]] });
+    await expect(ana.save({ ...mine, slides: [mine.slides[1]] })).rejects.toMatchObject({ status: 412 });
+    expect((await latest(server, id)).slides).toHaveLength(1);
+  });
+
+  it('adds an object to a slide that a member changed at the same time', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    await ben.save(rename(theirs, 0, 1, 'Ben'));
+    const doc = copy(mine);
+    const added = { ...copy(doc.slides[0].elements[0]), id: crypto.randomUUID() };
+    doc.slides[0].elements.push(added);
+    await ana.save(doc);
+    const stored = await latest(server, id);
+    expect(nameOf(stored, 0, 1)).toBe('Ben');
+    expect(stored.slides[0].elements.map(element => element.id)).toEqual(doc.slides[0].elements.map(element => element.id));
+  });
+
+  it('combines slides that two members add, move and delete', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    const blank = (doc: Presentation) => ({ ...copy(doc.slides[1]), id: crypto.randomUUID(), elements: [] });
+    const [fromBen, fromAna] = [blank(theirs), blank(mine)];
+    await ben.save({ ...theirs, slides: [theirs.slides[1], theirs.slides[0], fromBen] });
+    await ana.save({ ...mine, slides: [mine.slides[0], fromAna, mine.slides[1]] });
+    expect((await latest(server, id)).slides.map(slide => slide.id))
+      .toEqual([mine.slides[1].id, mine.slides[0].id, fromAna.id, fromBen.id]);
+    const [left, right] = [await ana.load(id), await ben.load(id)];
+    await ben.save(rename(right, 1, 0, 'Ben'));
+    await expect(ana.save({ ...left, slides: left.slides.filter((_, index) => index !== 1) })).rejects.toMatchObject({ status: 412 });
+  });
+
+  it('refuses to overwrite an object that a member changed first', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    await ben.save(rename(theirs, 0, 0, 'Ben'));
+    await expect(ana.save(rename(mine, 0, 0, 'Ana'))).rejects.toMatchObject({ status: 412 });
+    expect(nameOf(await latest(server, id), 0, 0)).toBe('Ben');
+  });
+
+  it('applies a save once when its response was lost and editing continued', async () => {
+    const { server, id, ana, mine } = await shared();
+    server.loseResponse = true;
+    await expect(ana.save(rename(mine, 0, 0, 'Ana 1'))).rejects.toThrow('Failed to fetch');
+    await ana.save(rename(mine, 0, 0, 'Ana 2'));
+    expect(nameOf(await latest(server, id), 0, 0)).toBe('Ana 2');
+    expect(server.revision).toBe(3);
+  });
+
+  it('shows a change that arrives while members keep saving', async () => {
+    const { server, id, ana, ben, mine, theirs } = await shared();
+    await ben.save(rename(theirs, 0, 1, 'Ben 1'));
+    const update = await ana.live(id, { slideId: mine.slides[0].id, objectIds: [] });
+    await ben.save(rename(theirs, 0, 1, 'Ben 2'));
+    const shown = await ana.refresh(id, update.revision, update.parts, update.reset, () => true);
+    expect(shown && nameOf(shown, 0, 1)).toBe('Ben 1');
+    expect(server.revision).toBe(3);
+  });
+
+  it('saves by itself after the service is reachable again', async () => {
+    const { server, id, ana, mine } = await shared();
+    configureAdapters({ persistence: ana, revisions: ana });
+    configureFileHost({ create: async () => {}, open: () => {}, library: () => {} });
+    vi.useFakeTimers();
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    ed.replaceDoc(rename(mine, 0, 0, 'Offline'));
+    server.offline = true;
+    expect(await saveNow()).toBe(false);
+    expect(ed.saveState).toBe('error');
+    await vi.advanceTimersByTimeAsync(4000);
+    expect(ed.saveState).toBe('error');
+    server.offline = false;
+    await vi.advanceTimersByTimeAsync(15_000);
+    expect(ed.saveState).toBe('saved');
+    expect(nameOf(await latest(server, id), 0, 0)).toBe('Offline');
+  });
+});

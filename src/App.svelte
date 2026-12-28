@@ -21,22 +21,33 @@
   import StatusBar from './ui/StatusBar.svelte';
   import Slideshow from './show/Slideshow.svelte';
   import PreviewOverlay from './show/PreviewOverlay.svelte';
+  import { savedShow, saveShow } from './show/session';
 
   import ReviewPanel from './native/ReviewPanel.svelte';
+  import { untilAvailable } from './native/availability';
   import type { LocalDraftJournal, RecoveredDraft } from './native/drafts';
   import type { HostedPresentations, Peer, Role } from './native/services';
 
-  let { hostedId, service, audienceMode = false }: { hostedId?: string; service?: HostedPresentations; audienceMode?: boolean } = $props();
+  let { hostedId, service, audienceMode = false, reloaded = false }:
+    { hostedId?: string; service?: HostedPresentations; audienceMode?: boolean; reloaded?: boolean } = $props();
   let role = $state<Role>('viewer');
   let peers = $state<Peer[]>([]);
   let panel = $state<'sharing' | 'comments' | 'history' | null>(null);
   let syncTimer: ReturnType<typeof setTimeout> | undefined;
   let journal: LocalDraftJournal | undefined;
-  let recovery = $state<RecoveredDraft | undefined>();
+  // Raw: the document commands cannot change a reactive proxy, so a restored draft would refuse every edit.
+  let recovery = $state.raw<RecoveredDraft | undefined>();
   let draftError = $state(false);
   let disconnected = $state(false);
   let restricted = $state(false);
+  let unreadable = $state(false);
   const writable = (role: Role) => role === 'owner' || role === 'editor';
+
+  /** Editing also stops when the presentation has objects that cannot be read. Edits that are not saved yet stay available. */
+  function limit(id: string, client: HostedPresentations) {
+    unreadable = client.unreadable(id);
+    ed.readOnly = !writable(role) || unreadable && (ed.readOnly || ed.saveState === 'saved');
+  }
 
   async function synchronize(id: string, client: HostedPresentations) {
     try {
@@ -46,7 +57,8 @@
       peers = update.peers;
       if (!writable(role) && !ed.readOnly) {
         A.cancelScheduledSave();
-        journal?.confirmed();
+        // The stored draft stays: access can return, and a proxy can answer 403 for another failure.
+        journal?.close();
         journal = undefined;
         recovery = undefined;
         ed.readOnly = true;
@@ -58,20 +70,24 @@
         if (panel === 'sharing') panel = null;
       }
       if (!active) return;
-      ed.readOnly = !writable(role);
+      limit(id, client);
       if (writable(role) && !journal) void prepareDraft(id, client);
       disconnected = false;
       const canRefresh = () => active && ed.saveState === 'saved' && !ed.editing;
       if (canRefresh()) {
         const doc = await client.refresh(id, update.revision, update.parts, update.reset, canRefresh);
-        if (doc && canRefresh()) ed.receive(doc);
+        if (doc && canRefresh()) {
+          ed.receive(doc);
+          limit(id, client);
+        }
       }
+      reviewDraft();
     } catch (failure) {
       if (!active) return;
       const status = (failure as {status?: number})?.status;
       if (status === 401 || status === 403 || status === 404) {
         A.cancelScheduledSave();
-        journal?.confirmed();
+        journal?.close();
         journal = undefined;
         recovery = undefined;
         restricted = true;
@@ -79,6 +95,7 @@
         panel = null;
         disposeChanges?.();
         ed.presenting = null;
+        saveShow(id);
         ed.replaceDoc(createPresentation());
         ed.saveState = 'saved';
         return;
@@ -88,19 +105,60 @@
     if (active) syncTimer = setTimeout(() => void synchronize(id, client), 1100);
   }
 
-  async function prepareDraft(id: string, client: HostedPresentations) {
-    const next = journal = client.draft(id, () => { if (active) draftError = true; });
+  /** The audience window checks its own access and reads members' changes, whatever the presenter window does. */
+  async function follow(id: string, client: HostedPresentations) {
     try {
-      const found = await next.recovery();
-      if (active && journal === next && !ed.readOnly) recovery = found;
-    } catch { if (active) draftError = true; }
+      const update = await client.live(id);
+      const doc = active && await client.refresh(id, update.revision, update.parts, update.reset, () => active);
+      if (doc) audienceDoc = doc;
+    } catch (failure) {
+      const status = (failure as {status?: number})?.status;
+      if (status === 401 || status === 403 || status === 404) {
+        audienceDoc = null;
+        audienceError = 'Access to this presentation has ended.';
+        return;
+      }
+    }
+    if (active) syncTimer = setTimeout(() => void follow(id, client), 1100);
   }
 
-  function applyDraft() {
-    if (!recovery || !hostedId || !service || ed.readOnly || recovery.revision !== service.revision(hostedId)) return;
-    ed.replaceDoc(recovery.content);
-    void recovery.discard();
+  async function prepareDraft(id: string, client: HostedPresentations) {
+    journal = client.draft(id, failed => { if (active) draftError = failed; });
+    await nextDraft();
+  }
+
+  /** Offers the newest local draft that was not offered yet. */
+  async function nextDraft() {
+    const current = journal;
+    try {
+      const found = await current?.recovery();
+      if (active && journal === current && writable(role)) recovery = found;
+    } catch { if (active && journal === current) draftError = true; }
+  }
+
+  /** The service's revision is not reactive. Shows again whether the offered draft can be restored or only downloaded. */
+  function reviewDraft() {
+    if (recovery) recovery = {...recovery};
+  }
+
+  async function discardDraft() {
+    await recovery?.discard();
     recovery = undefined;
+    await nextDraft();
+  }
+
+  async function applyDraft() {
+    if (!recovery || !hostedId || !service || ed.readOnly) return;
+    if (recovery.revision !== service.revision(hostedId)) return reviewDraft();
+    const slide = ed.currentSlideId;
+    ed.replaceDoc(recovery.content);
+    if (ed.doc.slides.some(item => item.id === slide)) ed.goToSlide(slide);
+    // The new copy is not safe before it is saved. Until then the old draft stays.
+    const restored = recovery;
+    recovery = undefined;
+    if (!await A.saveNow()) return;
+    await restored.discard();
+    if (active) await nextDraft();
   }
 
   $effect(() => {
@@ -123,6 +181,10 @@
   let ready = $state(false);
   let audienceDoc = $state<Presentation | null>(null);
   let audienceError = $state('');
+  /** Set after a failed attempt to load. The editor keeps trying by itself. */
+  let tryNow = $state<(() => void) | undefined>();
+  const waiting = (now: () => void) => { tryNow = now; };
+  const loading = $derived(audienceError || (tryNow ? 'The presentation could not be loaded yet. Presentations keeps trying.' : 'Loading presentation…'));
 
   /* ------------------------------------------------------------ theme */
   let systemDark = $state(typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -151,29 +213,40 @@
   async function boot() {
     if (audience) {
       const id = hostedId ?? params.get('doc');
-      const doc = id ? await adapters().persistence.load(id) : null;
+      // The window may have been opened or reloaded while the service is away.
+      const doc = id ? await untilAvailable(() => adapters().persistence.load(id), () => active, waiting) : null;
+      if (!active) return;
       if (doc) audienceDoc = doc;
       else audienceError = 'The presentation could not be found in this browser.';
       ready = true;
+      if (doc && hostedId && service) void follow(hostedId, service);
       return;
     }
     if (hostedId && service) {
-      const summary = await service.summary(hostedId);
-      const doc = await service.load(hostedId);
+      const [id, client] = [hostedId, service];
+      // The page may have been reloaded because the service is away. Keep loading until it is back.
+      const [summary, doc] = await untilAvailable(async () => [await client.summary(id), await client.load(id)] as const, () => active, waiting)
+        .catch(refusal => {
+          // Only a refusal ends the show. A second reload of the page also stops these requests, and then it goes on.
+          if ([401, 403, 404].includes(refusal?.status)) saveShow(id);
+          throw refusal;
+        });
       if (!active) return;
       if (!doc) throw new Error('Presentation unavailable.');
       ed.replaceDoc(doc);
       role = summary.role;
-      ed.readOnly = !writable(role);
       ed.saveState = 'saved';
+      limit(id, client);
       disposeChanges = ed.onChange((_patches, snapshot) => {
         if (ed.readOnly) return;
-        const revision = service.revision(hostedId);
+        const revision = service.draftRevision(hostedId);
         if (revision !== undefined) journal?.remember(() => ({revision, content: snapshot}));
         A.scheduleSave();
       });
       ready = true;
-      if (!ed.readOnly) void prepareDraft(hostedId, service);
+      if (!reloaded) saveShow(id); // The member left that show and opened the presentation again.
+      else if (savedShow(id)) ed.presenting = { mode: 'presenter', index: 0, resume: true };
+      if (writable(role)) void prepareDraft(hostedId, service);
       void synchronize(hostedId, service);
       return;
     }
@@ -219,7 +292,12 @@
     window.addEventListener('beforeunload', beforeUnload);
     const hidden = () => document.visibilityState === 'hidden' && ed.saveState === 'unsaved' && A.saveNow();
     document.addEventListener('visibilitychange', hidden);
-    void boot().catch(() => { if (active) audienceError = 'The presentation could not be opened.'; });
+    void boot().catch(failure => {
+      if (!active) return;
+      console.error(failure);
+      audienceError = hostedId && failure?.status === undefined
+        ? 'This presentation could not be read. The stored presentation was not changed.' : 'The presentation could not be opened.';
+    });
     if (!hostedId) {
     (globalThis as any).__fpReady = () => ready;
     // Test and automation hook (also handy from the console).
@@ -227,6 +305,7 @@
     }
     return () => {
       active = false;
+      journal?.close();
       clearTimeout(syncTimer);
       if (hostedId) A.cancelScheduledSave();
       disposeChanges?.();
@@ -252,24 +331,29 @@
 {#if audience}
   {#if audienceDoc}
     <Slideshow doc={audienceDoc} mode="show" follower onexit={() => window.close()} />
-  {:else if ready}
-    <div class="boot">{audienceError}</div>
+  {:else}
+    <div class="boot">
+      <p role={audienceError ? 'alert' : 'status'}>{loading}</p>
+      {#if tryNow && !audienceError}<button onclick={tryNow}>Try again</button>{/if}
+    </div>
   {/if}
 {:else if restricted}
   <p role="alert">Access to this presentation has ended.</p>
   <button onclick={A.returnToLibrary}>Return to Presentations</button>
 {:else if hostedId && !ready}
-  <p role={audienceError ? 'alert' : 'status'}>{audienceError || 'Loading presentation…'}</p>
+  <p role={audienceError ? 'alert' : 'status'}>{loading}</p>
+  {#if tryNow && !audienceError}<button onclick={tryNow}>Try again</button>{/if}
 {:else}
   <div class="app-shell" class:hosted={!!hostedId} data-testid="app" data-ready={ready}>
     <MenuBar hosted={!!hostedId} />
     {#if recovery && hostedId && service}
       <div class="collaboration" role="status">
-        {#if recovery.revision === service.revision(hostedId)}
+        {#if !ed.readOnly && recovery.revision === service.revision(hostedId)}
           <span>Unsaved changes were recovered from this browser.</span>
           <button onclick={applyDraft}>Restore local draft</button>
         {:else}
-          <span>The server has newer changes. Download your draft to review it separately.</span>
+          <span>{ed.readOnly ? 'Unsaved changes were found in this browser. They cannot be restored here. Download them to keep them.'
+            : 'The server has newer changes. Download your draft to review it separately.'}</span>
           <button onclick={() => {
             if (!recovery) return;
             const url = URL.createObjectURL(new Blob([JSON.stringify(recovery.content)], {type:'application/json'}));
@@ -277,9 +361,10 @@
             link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000);
           }}>Download local draft</button>
         {/if}
-        <button onclick={() => {void recovery?.discard(); recovery = undefined;}}>Discard local draft</button>
+        <button onclick={discardDraft}>Discard local draft</button>
       </div>
     {/if}
+    {#if unreadable}<p role="alert">This presentation has objects that could not be read. It cannot be changed here, so that they are not lost.</p>{/if}
     {#if draftError}<p role="status">Encrypted offline recovery is unavailable.</p>{/if}
     {#if hostedId && ed.saveState === 'error'}
       <div role="alert">Changes could not be saved. If the presentation changed elsewhere, download a recovery copy before reopening it.
@@ -320,7 +405,7 @@
     <Overlays />
   </div>
   {#if ed.presenting}
-    <Slideshow doc={ed.doc} mode={ed.presenting.mode} startSlideId={showStart} onexit={endShow} />
+    <Slideshow doc={ed.doc} mode={ed.presenting.mode} startSlideId={showStart} resume={ed.presenting.resume} onexit={endShow} />
   {/if}
   <PrintView />
 {/if}

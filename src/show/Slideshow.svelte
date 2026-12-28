@@ -7,6 +7,7 @@
   import Icon from '../ui/Icon.svelte';
   import { showMeter } from '../editor/perf';
   import { safeUrl } from '../model/util';
+  import { savedShow, saveShow } from './session';
 
   let {
     doc,
@@ -14,6 +15,7 @@
     startSlideId,
     onexit,
     follower = false,
+    resume = false,
   }: {
     doc: Presentation;
     mode: 'show' | 'presenter';
@@ -21,12 +23,18 @@
     onexit: (lastSlideId?: string) => void;
     /** Audience window driven by a presenter view in another window. */
     follower?: boolean;
+    /** Continue this tab's show where a reload of the page interrupted it. */
+    resume?: boolean;
   } = $props();
 
   const ctl = new ShowController(untrack(() => doc), untrack(() => startSlideId));
   $effect(() => {
     const d = doc;
-    untrack(() => ctl.setDoc(d));
+    untrack(() => {
+      ctl.setDoc(d);
+      // Also when the presentation changed: the presenter can already be on a slide that has only now arrived.
+      if (follower) send({ type: 'hello' });
+    });
   });
 
   let root: HTMLDivElement;
@@ -47,16 +55,28 @@
   let notesSize = $state(18);
 
   /* ------------------------------------------------- audience window */
-  const session = untrack(() => follower ? new URLSearchParams(location.search).get('show') : crypto.randomUUID());
+  // The channel names one show and its messages carry no content: each window reads the presentation with its own session.
+  const session = untrack(() => follower ? new URLSearchParams(location.search).get('show') : mode === 'presenter' ? savedShow(doc.id)?.id ?? crypto.randomUUID() : null);
+  untrack(() => {
+    const interrupted = resume && savedShow(doc.id);
+    if (interrupted && ctl.applyRemote(interrupted)) blank = interrupted.blank ?? null;
+  });
   const channel = session && /^[a-f0-9-]{36}$/.test(session) && typeof BroadcastChannel !== 'undefined'
     ? new BroadcastChannel('fp-presentations-show:' + session) : null;
 
+  function send(message: { type: 'hello' | 'state' | 'end' | 'nav' | 'jump' | 'blank'; [field: string]: unknown }) {
+    channel?.postMessage({ ...message, docId: doc.id });
+  }
   function broadcast() {
-    channel?.postMessage({ type: 'state', docId: doc.id, index: ctl.cue.index, step: ctl.cue.step, ended: ctl.ended, slideId: ctl.slide?.id });
+    if (!session) return;
+    const state = { step: ctl.cue.step, ended: ctl.ended, slideId: ctl.slide?.id, blank };
+    saveShow(doc.id, { ...state, id: session });
+    send({ type: 'state', ...state });
   }
   $effect(() => {
     void ctl.cue.key;
     void ctl.ended;
+    void blank;
     if (!follower) untrack(broadcast);
   });
 
@@ -66,16 +86,18 @@
       if (!m || m.docId !== doc.id) return;
       if (follower) {
         if (m.type === 'state') {
-          const i = ctl.slides.findIndex((s) => s.id === m.slideId);
-          ctl.applyRemote({ index: i >= 0 ? i : m.index, step: m.step, ended: m.ended });
+          if (ctl.applyRemote(m)) blank = m.blank === 'black' || m.blank === 'white' ? m.blank : null;
         } else if (m.type === 'end') window.close();
-        else if (m.type === 'blank') blank = m.value;
       } else {
+        // The presenter window decides; the audience window only asks.
         if (m.type === 'hello') broadcast();
-        else if (m.type === 'nav') m.dir > 0 ? ctl.forward() : ctl.back();
+        else if (m.type === 'nav' && (m.dir === 1 || m.dir === -1)) {
+          if (blank) blank = null;
+          else m.dir > 0 ? ctl.forward() : ctl.back();
+        } else if (m.type === 'jump') jumpTo(m.slideId, m.built === true);
+        else if (m.type === 'blank' && (m.value === null || m.value === 'black' || m.value === 'white')) blank = m.value;
       }
     };
-    if (untrack(() => follower)) channel.postMessage({ type: 'hello', docId: untrack(() => doc.id) });
   }
 
   function openAudience() {
@@ -95,33 +117,40 @@
 
   /* -------------------------------------------------------- navigation */
   function forward() {
+    if (follower) return void send({ type: 'nav', dir: 1 });
     if (blank) return void setBlank(null);
-    if (follower) return void channel?.postMessage({ type: 'nav', dir: 1, docId: doc.id });
     if (ctl.ended) return exit();
     ctl.forward();
   }
   function back() {
+    if (follower) return void send({ type: 'nav', dir: -1 });
     if (blank) return void setBlank(null);
-    if (follower) return void channel?.postMessage({ type: 'nav', dir: -1, docId: doc.id });
     ctl.back();
   }
   function setBlank(v: null | 'black' | 'white') {
-    blank = v;
-    if (!follower) channel?.postMessage({ type: 'blank', value: v, docId: doc.id });
+    if (follower) send({ type: 'blank', value: v });
+    else blank = v;
+  }
+  /** Without animation, or with every build step played. Skipped and unknown slides are ignored. */
+  function jumpTo(slideId: string | undefined, built = false) {
+    const i = ctl.slides.findIndex((s) => s.id === slideId);
+    if (i < 0) return;
+    if (follower) send({ type: 'jump', slideId, built });
+    else ctl.go(i, false, built);
   }
 
   function exit() {
-    if (!follower) channel?.postMessage({ type: 'end', docId: doc.id });
+    if (!follower) {
+      send({ type: 'end' });
+      if (session) saveShow(doc.id);
+    }
     onexit(ctl.slide?.id);
   }
 
   function onlink(url: string) {
     const m = /^#slide=(\d+)$/i.exec(url);
     if (m) {
-      const target = doc.slides[Number(m[1]) - 1];
-      const i = target ? ctl.slides.findIndex((s) => s.id === target.id) : -1;
-      if (i >= 0) ctl.jump(i);
-      return;
+      return jumpTo(doc.slides[Number(m[1]) - 1]?.id);
     }
     const safe = safeUrl(url);
     if (safe) window.open(safe, '_blank', 'noopener,noreferrer');
@@ -143,10 +172,7 @@
     if (k === 'Enter' && typed) {
       const n = Number(typed);
       typed = '';
-      const target = doc.slides[n - 1];
-      const i = target ? ctl.slides.findIndex((s) => s.id === target.id) : -1;
-      if (i >= 0 && !follower) ctl.jump(i);
-      return;
+      return jumpTo(doc.slides[n - 1]?.id);
     }
     typed = '';
     if (['ArrowRight', 'ArrowDown', 'PageDown', ' ', 'Enter', 'n', 'N'].includes(k)) {
@@ -157,10 +183,10 @@
       back();
     } else if (k === 'Home') {
       e.preventDefault();
-      if (!follower) ctl.jump(0);
+      jumpTo(ctl.slides[0]?.id);
     } else if (k === 'End') {
       e.preventDefault();
-      if (!follower) ctl.go(ctl.slides.length - 1, false, true);
+      jumpTo(ctl.slides.at(-1)?.id, true);
     } else if (k === 'b' || k === 'B' || k === '.') setBlank(blank === 'black' ? null : 'black');
     else if (k === 'w' || k === 'W' || k === ',') setBlank(blank === 'white' ? null : 'white');
     else if ((k === 'f' || k === 'F') && mode === 'show') toggleFullscreen();

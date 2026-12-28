@@ -11,7 +11,9 @@ async function open() {
   const page = await context.newPage();
   await page.route('https://fixture.test/**', route => route.request().url().endsWith('main.js')
     ? route.fulfill({path:'/dist/main.js',contentType:'text/javascript'})
-    : route.fulfill({contentType:'text/html',body:'<main></main>'}));
+    // The Shell's policy, from components/gateway/src/browser.rs in the platform.
+    : route.fulfill({contentType:'text/html',body:'<main></main>',headers:{'content-security-policy':
+      "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}}));
   await page.exposeFunction('settings', (path, body) => {
     if (path === '/settings/effective') {
       return {values:Object.fromEntries(Object.entries(snapshot.values).map(([k,value]) => [k,{value,source:'personal'}]))};
@@ -36,13 +38,15 @@ async function mount(page, offline = false, actorId = 'one', editor = false) {
     window.instance = await mount(document.querySelector('main'), {
       organization:'example', location:editor ? '/presentation/' + window.deck.id : '/', user:{actorId}, navigate:()=>false,
       async request(path, options) {
+        if (window.denied && !path.startsWith('/settings/')) throw Object.assign(new Error('denied'), {status:403});
+        if (window.down) throw Object.assign(new Error('unavailable'), {status:503});
         if (!path.startsWith('/settings/')) {
           const body = options?.body && JSON.parse(options.body);
           if (body?.operation === 'create') { window.deck = body; return {id:body.id, revision:1}; }
           const query = new URLSearchParams(path.split('?')[1]);
           if (query.has('part')) return window.deck.parts.find(part => part.key === query.get('part')).body;
-          if (query.has('sync')) return {revision:1, role:'owner', peers:[], parts:[], reset:false};
-          if (path.startsWith('/draft-key/')) return {key:'A'.repeat(43)};
+          if (query.has('sync')) return {revision:window.remote ?? 1, role:'owner', peers:[], parts:[], reset:false};
+          if (query.has('draftKey')) return {key:'A'.repeat(43)};
           if (query.get('id')) return {id:window.deck.id, revision:1, title:'Example', role:'owner', starred:false,
             updatedAt:'2026-01-01T00:00:00Z'};
           return {items:[],next:null};
@@ -63,6 +67,69 @@ async function openEditor(page, offline = false) {
   await mount(page, offline, 'one', true);
   await page.locator('[data-testid=app][data-ready=true]').waitFor();
 }
+// The Shell unmounts the editor before it reloads the page. The newest edit must be in the draft when that is done,
+// however slow the browser is.
+const slowDrafts = page => page.evaluate(() => {
+  const encrypt = crypto.subtle.encrypt.bind(crypto.subtle);
+  crypto.subtle.encrypt = async (...args) => {
+    await new Promise(resolve => setTimeout(resolve, 300));
+    return encrypt(...args);
+  };
+});
+const closeEditor = page => page.evaluate(async () => {
+  await window.instance.unmount();
+  const db = await new Promise((resolve, reject) => {
+    const request = indexedDB.open('fp.presentations.encrypted-drafts', 1);
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error);
+  });
+  const all = db.transaction('drafts').objectStore('drafts').getAll();
+  await new Promise(resolve => { all.onsuccess = resolve; });
+  db.close();
+  return all.result.length;
+});
+async function draftOnClose(page) {
+  await page.evaluate(() => { window.down = true; });
+  await slowDrafts(page);
+  const title = page.getByLabel('Presentation title');
+  await title.fill('Unsaved title');
+  await title.press('Enter');
+  assert.equal(await closeEditor(page), 1, 'the editor closed before its draft was written');
+  await page.evaluate(() => { window.down = false; });
+  await openEditor(page);
+  // The restored copy cannot be saved yet, so the old draft must stay beside the draft of the new copy.
+  await page.evaluate(() => { window.down = true; });
+  await page.getByRole('button', {name:'Restore local draft'}).click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Presentation title"]').value === 'Unsaved title');
+  assert.equal(await closeEditor(page), 2, 'the draft was discarded before its content was saved');
+  // A refused synchronization closes the presentation. It must not take the unsaved edit from this browser too.
+  await page.evaluate(() => { window.down = false; });
+  await openEditor(page);
+  await page.evaluate(() => { window.down = true; });
+  await slowDrafts(page);
+  await title.fill('Refused title');
+  await title.press('Enter');
+  await page.evaluate(() => { window.denied = true; });
+  await page.getByText('Access to this presentation has ended.').waitFor();
+  assert.equal(await closeEditor(page), 3, 'a refused synchronization deleted the draft');
+  await page.evaluate(() => { window.down = window.denied = false; });
+  // Another member saves while the draft is offered. It can then only be downloaded, and the offer must say so.
+  await openEditor(page);
+  await page.getByRole('button', {name:'Restore local draft'}).waitFor();
+  await page.evaluate(() => { window.remote = 2; });
+  await page.getByRole('button', {name:'Download local draft'}).waitFor({timeout:5000});
+  await page.evaluate(() => { window.remote = undefined; });
+  // A restored presentation must accept the next edit, also when no member changes it first.
+  await openEditor(page);
+  await page.getByRole('button', {name:'Restore local draft'}).click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Presentation title"]').value === 'Refused title');
+  const state = page.getByTestId('save-state');
+  await state.getByText('Saved', {exact:true}).waitFor();
+  await title.fill('Edited after the restore');
+  await title.press('Enter');
+  await state.getByText('Unsaved changes', {exact:true}).waitFor({timeout:5000});
+  console.log('PASS an edit made just before the editor closes is in the local draft, a restored draft stays until it is saved, and the restored presentation can be edited');
+}
 async function command(page, ...labels) {
   await page.getByTestId('menu-view').click();
   for (const label of labels) await page.getByRole('menuitem', {name:label}).last().click();
@@ -72,6 +139,13 @@ try {
   const first = await open();
   await first.evaluate(([key,value]) => localStorage.setItem(key,value), legacy);
   await mount(first);
+  const fonts = () => first.evaluate(() => Promise.all(['400 16px Roboto', 'italic 400 16px Roboto', '700 16px Lato',
+    '700 16px "Source Code Pro"'].map(async font => (await document.fonts.load(font)).map(face => face.status).join())));
+  assert.deepEqual(await fonts(), Array(4).fill('loaded'), 'the bundled fonts did not load under the Shell policy');
+  await first.evaluate(() => window.instance.unmount());
+  assert.equal(await first.evaluate(() => document.fonts.size), 0);
+  await mount(first);
+  console.log('PASS the bundled fonts load under the content security policy of the Shell and leave with the application');
   assert.deepEqual(writes, [{[key]: choice}]);
   assert.equal(await first.evaluate(k => localStorage.getItem(k), legacy[0]), null);
   const second = await open();
@@ -115,6 +189,7 @@ try {
   assert.equal(await read(second), "dark");
   await second.waitForFunction(() => window.settings('/settings/personal').then(saved => saved.revision === 4));
   assert.equal(snapshot.values[key], 'system');
+  await draftOnClose(second);
   await openEditor(second, true);
   await second.locator('.fp-presentations .grid').waitFor();
   const box = await second.getByText(/Settings could not be loaded/).boundingBox();

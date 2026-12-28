@@ -117,6 +117,7 @@ try {
       await grant('viewer');
       assert.equal((await json(await peerGet('?id='+id))).role,'viewer');
       assert.equal((await peerGet('?id='+id+'&draftKey=true')).status(),403);
+      assert.equal((await context.request.get(api+'?id='+id+'&draftKey=true',{headers})).status(),200);
       await peerPage.goto(destination);
       await peerPage.getByText('View only',{exact:true}).waitFor();
       await writeFile('/state/group-observed','ready');
@@ -197,6 +198,10 @@ try {
     await page.getByLabel('Presentation title').waitFor({timeout:30000}).catch(async error=>{ console.log((await page.locator('body').innerText()).slice(0,700)); throw error; });
     const open=Math.round(performance.now()-began);
     assert.equal(await page.getByLabel('Presentation title').inputValue(),'Large synthetic deck');
+    // The slide list scrolls; it must not stretch the page and move the open slide out of view.
+    assert.ok(await page.evaluate(()=>document.documentElement.scrollHeight-innerHeight)<100);
+    // The workspace's content security policy ignores style attributes in markup; text formatting must still apply.
+    assert.ok(await page.getByTestId('slide-host').locator('.fp-text-content [style]:not([style=""])').first().evaluate(element=>element.style.length));
     const old=await json(await get('?id='+id+'&part=chunk:'+asset+':0&at='+revision));
     assert.equal(old,bytes);
     const changed={id,operation:'save',requestId:randomUUID(),parts:[{key:'slide:perf-0',body:{...example,id:'perf-0',notes:'saved after measuring'}}]};

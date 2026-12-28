@@ -12,7 +12,8 @@ function composeFrames(frames: Keyframe[], el: SlideElement): Keyframe[] {
   const rot = el.rotation ? `rotate(${el.rotation}deg)` : '';
   const op = el.opacity ?? 1;
   return frames.map((f) => {
-    const out: Keyframe = { ...f };
+    // The slide still hides the element. Being part of the animation, this ends with it, also when it is interrupted.
+    const out: Keyframe = { ...f, visibility: 'visible' };
     const t = (f.transform as string | undefined) ?? 'none';
     out.transform = [rot, t === 'none' ? '' : t].filter(Boolean).join(' ') || 'none';
     out.opacity = (f.opacity === undefined ? 1 : Number(f.opacity)) * op;
@@ -31,7 +32,6 @@ export function playStep(root: HTMLElement, slide: Slide, stepIndex: number, onF
     const node = root.querySelector<HTMLElement>(`.fp-slide-inner > .fp-el[data-eid="${CSS.escape(it.anim.elementId)}"]`);
     const el = slide.elements.find((e) => e.id === it.anim.elementId);
     if (!node || !el) continue;
-    node.style.visibility = 'visible';
     let frames = effectKeyframes(it.anim);
     let duration = it.anim.duration;
     let easing = 'cubic-bezier(0.2, 0, 0, 1)';

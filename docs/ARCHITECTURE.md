@@ -61,7 +61,7 @@ Conventions:
   - build steps from `buildSteps()` (on click / with previous / after previous);
   - an automatic first step, going back fully built, and the end screen.
 - **Playback.** `show/player.ts` plays transitions and effects with the Web Animations API, combined with each element's own rotation and opacity. It honours `prefers-reduced-motion`.
-- **Presenter and audience windows.** The presenter view drives an optional audience window (`?mode=audience`) over a `BroadcastChannel`. The audience window loads the document from local persistence.
+- **Presenter and audience windows.** The presenter view drives an optional audience window (`?mode=audience`) over a `BroadcastChannel`. The presenter window decides; the audience window follows and only asks for the next, previous or another slide or a black screen. Messages name the presentation, slide and step and carry no content. The audience window loads the presentation itself: standalone from local persistence, in the workspace from the service with its own session, where it also checks access and reads changes about every second. The show's channel name, slide and step stay in `sessionStorage` until the show ends, so a presenter window that is reloaded continues with its audience window. The workspace also reloads a page itself when it cannot confirm the member's access in time.
 
 ## Adapters (integration points)
 

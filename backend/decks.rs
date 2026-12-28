@@ -92,7 +92,7 @@ async fn read(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
         let role = sharing::role(app, &mut tx, who, id).await?;
         if input.draft_key == Some(true) {
             if !matches!(role.as_str(), "owner" | "editor") { return Err(DENIED); }
-            let master = app.draft_key.as_ref().ok_or(UNAVAILABLE)?;
+            let master = &app.draft_key;
             let scope = serde_json::to_vec(&("presentations-draft-v1", &who.organization_id, who.sub, id)).map_err(|_| INVALID)?;
             let key = ring::hmac::sign(master, &scope);
             return Ok(json!({"key": URL_SAFE_NO_PAD.encode(key.as_ref())}));

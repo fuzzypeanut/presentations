@@ -8,7 +8,7 @@ import type { ContainerRef, Paragraph, Presentation, RunStyle, ShapeKind, Slide,
 import { createPresentation } from '../model/defaults';
 import { History, execute } from '../model/history';
 import { containerElements, expandGroups, findElement, setGeometry, setText, setTextBodyProps, type Recipe } from '../model/commands';
-import { applyRunStyle, commonStyle, domToTextPos, isCollapsed, orderRange, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
+import { applyRunStyle, commonStyle, domToTextPos, isCollapsed, orderRange, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
 import type { EditingState } from '../render/types';
 import { computeFitScale, measureTextHeight } from './measure';
 import { trackCommand } from './perf';
@@ -86,7 +86,7 @@ class EditorState {
   dialog = $state<{ kind: DialogKind; data?: any } | null>(null);
   menu = $state<{ x: number; y: number; items: MenuItem[] } | null>(null);
   toasts = $state<Toast[]>([]);
-  presenting = $state<{ mode: 'show' | 'presenter'; index: number } | null>(null);
+  presenting = $state<{ mode: 'show' | 'presenter'; index: number; resume?: boolean } | null>(null);
   preview = $state<{ slideId: string; kind: 'transition' | 'animation'; key: number } | null>(null);
   focusArea: 'canvas' | 'slides' | 'notes' | 'other' = 'canvas';
   readOnly = $state(false);
@@ -433,7 +433,7 @@ class EditorState {
   rerenderText(body: TextBody, range: TextRange | null) {
     const root = this.textRoot;
     if (!root) return;
-    root.innerHTML = textBodyToHtml(body, { theme: this.doc.theme });
+    setTextHtml(root, textBodyToHtml(body, { theme: this.doc.theme }));
     const sel = window.getSelection();
     if (!sel) return;
     const r = document.createRange();

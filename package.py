@@ -50,7 +50,8 @@ manifest = {
     "publisher": "org.fuzzypeanut", "version": args.version,
     "license": "Apache-2.0", "category": "application",
     "platform": ">=1.0.0 <2.0.0", "sdks": {"rust": ">=0.1.0 <0.2.0", "typescript": ">=0.1.0 <0.2.0"},
-    "dependencies": [], "capabilities": {"provided": [{"id":plugin+".resources","version":"1.0.0","route":"personal",
+    "dependencies": [{"id":"org.fuzzypeanut.files","range":">=1.0.0-dev.16 <2.0.0","optional":False}],
+    "capabilities": {"provided": [{"id":plugin+".resources","version":"1.0.0","route":"personal",
         "contract":{"path":"/office-resources.openapi.json","digest":stage(Path(__file__).with_name("office-resources.openapi.json"))}}], "consumed": []},
     "settings": [
         {
@@ -153,8 +154,11 @@ manifest = {
                     "requests": [{"id":action,"optional":False}]},
     "services": [{"id":"api","image":{"repository":repository,"digest":digest},"port":8080,
                   "health":{"liveness":health,"readiness":health},"resources":{"cpuMillis":250,"memoryMiB":384},
-                  "storage":{"database":True},"audit":True,"migration":{"targetRevision":"0004","mode":"expand"}}],
+                  "storage":{"database":True},"audit":True,"migration":{"targetRevision":"0005","mode":"expand"}}],
     "registrations": {"navigation":{"version":"1.0.0","parent":"org.fuzzypeanut.files"},
+                      "contributions":[{"id":"open-editor","point":"org.fuzzypeanut.files.office-editors",
+                                        "version":"1.0.0","handler":"open-editor","label":"Open in Presentations",
+                                        "order":300,"permission":action,"context":[]}],
                       "routes":[{"id":"personal","prefix":"/api/v1/plugins/" + plugin,"service":"api",
                                  "methods":["GET","POST","PUT","DELETE"],"permission":action,
                                  "contract":{"path":"/presentations.openapi.json","digest":stage(Path(__file__).with_name("presentations.openapi.json"))}}],

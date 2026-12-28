@@ -49,6 +49,7 @@ localhost, so the slideshow does not start in a standalone editor served over pl
   - Animation steps.
   - Presenter view: notes, next preview, and timer pause and reset.
   - Transition and animation previews.
+- **`tests/show-windows.mjs`**: the presenter and audience windows of the native build in one browser, with the workspace and the service simulated: staying in step, reloads, an unavailable service, lost access, a stored presentation that cannot be read, changes by members, and the messages between the windows. The command is in `.github/workflows/ci.yml`.
 - **`e2e/perf.spec.ts`**: performance with the 300-slide deck (see PERFORMANCE.md).
 - **`e2e/smoke.spec.ts`**: the editor loads; it stays usable at 768 px and 390 px widths with no horizontal overflow.
 

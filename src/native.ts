@@ -6,6 +6,9 @@ import { configureAdapters, createLocalAdapters } from './adapters/local';
 import { createPresentation } from './model/defaults';
 import { ed } from './editor/store.svelte';
 import { configureFileHost } from './editor/actions';
+import { draftsWritten } from './native/drafts';
+import { openedByReload } from './show/session';
+import { bundledFonts, installFonts } from './native/fonts';
 import { HostedPresentations, type Request } from './native/services';
 import '@fontsource/roboto/latin-400.css';
 import '@fontsource/roboto/latin-500.css';
@@ -37,6 +40,7 @@ interface Context {
 
 export async function mount(target: HTMLElement, context: Context) {
   const document = target.ownerDocument;
+  const reloaded = openedByReload();
   const base = '/apps/' + encodeURIComponent(context.organization) + '/org.fuzzypeanut.presentations';
   const route = /^\/presentation\/([0-9a-f-]{36})$/i.exec(context.location.split('?')[0]);
   const params = new URLSearchParams(document.defaultView?.location.search);
@@ -44,7 +48,8 @@ export async function mount(target: HTMLElement, context: Context) {
   root.className = 'fp-presentations' + (route ? ' fp-presentations-editor' : '');
   const styles = new CSSStyleSheet();
   // Defaults must have lower specificity than the workspace's dark tokens.
-  const css = presentationsStyles
+  const bundled = bundledFonts(presentationsStyles);
+  const css = bundled.css
     .replaceAll(':root', ':where(:scope)')
     .replace(/\[data-theme=["']?(dark|light)["']?\]/g, ':scope[data-theme=$1]')
     .replace(/\bhtml\s*,\s*body\s*\{|\bbody\s*\{/g, ':scope {')
@@ -53,11 +58,13 @@ export async function mount(target: HTMLElement, context: Context) {
     :scope { display:flex; flex-direction:column; min-inline-size:0; }
     :scope:not(.fp-presentations-editor) { background:var(--canvas); }
     :scope.fp-presentations-editor {
-      flex:1; min-block-size: min(30rem, calc(100dvh - 4rem));
+      /* A definite height: the slide list scrolls inside it instead of stretching the editor to the deck's length. */
+      flex:none; min-block-size: min(30rem, calc(100dvh - 4rem));
       block-size:calc(100dvh - 4rem); overflow:visible;
     }
   `);
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, styles];
+  const removeFonts = installFonts(document, bundled.fonts);
   let selected = '';
   const syncTheme = () => { root.dataset.theme = selected || document.documentElement.dataset.theme || 'light'; };
   const observer = new MutationObserver(syncTheme);
@@ -83,18 +90,21 @@ export async function mount(target: HTMLElement, context: Context) {
   function dispose() {
     ed.configurePreferences(undefined);
     configureFileHost(undefined);
+    ed.presenting = null;
     if (route) ed.replaceDoc(createPresentation());
     configureAdapters(createLocalAdapters());
     observer.disconnect();
+    removeFonts();
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== styles);
     preferences.dispose();
     root.remove();
   }
   try {
     const component = route
-      ? mountComponent(App, { target: root, props: { hostedId: route[1], service, audienceMode: params.get('mode') === 'audience' } })
+      ? mountComponent(App, { target: root, props: { hostedId: route[1], service, audienceMode: params.get('mode') === 'audience', reloaded } })
       : mountComponent(Library, { target: root, props: { service, navigate, base } });
-    return { async unmount() { try { await unmount(component); } finally { dispose(); } } };
+    // The Shell waits for this before it reloads the page.
+    return { async unmount() { try { await unmount(component); } finally { dispose(); await draftsWritten(); } } };
   } catch (error) {
     dispose();
     throw error;

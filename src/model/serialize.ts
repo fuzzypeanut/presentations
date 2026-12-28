@@ -81,7 +81,18 @@ function normElement(e: any): SlideElement | null {
   }
 }
 
-const normEls = (els: any): SlideElement[] => (Array.isArray(els) ? els.map(normElement).filter(Boolean) as SlideElement[] : []);
+/** Element lists that lack an object of the stored list, because this editor cannot read it. */
+const shortened = new WeakSet<SlideElement[]>();
+
+const normEls = (els: any): SlideElement[] => {
+  const read = Array.isArray(els) ? els.map(normElement).filter(Boolean) as SlideElement[] : [];
+  if (els && read.length !== els.length) shortened.add(read);
+  return read;
+};
+
+/** Whether storing a slide, layout or master of `doc` again could remove an object that this editor cannot read. */
+export const incomplete = (doc: Presentation) =>
+  [...doc.slides, ...doc.layouts, ...doc.masters].some(({ elements }) => shortened.has(elements));
 
 export function normalizeSlide(s: any, layouts: Presentation['layouts']): Slide {
   return {

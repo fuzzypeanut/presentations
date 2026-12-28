@@ -1,6 +1,6 @@
 # Native Presentations
 
-Status: **Done** (definition of done, 2026-12-13). Keeping presentations in Files is [PRD 0043](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0043-office-editors-require-files.md). This PRD holds the shared Presentations context and Increment 1. Done: [0016-2 workspace, sharing and review](0016-2-presentations-sharing-and-review.md), [0016-3 collaborative editing](0016-3-presentations-collaboration.md) and [0016-4 Office interoperability and the Files resource provider](0016-4-presentations-office-interoperability.md). The outstanding qualification below is release or manual work: production, licensing, advisories, performance and the presenter session-expiry check are in [PRD 0061](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0061-foundation-release-qualification.md); PowerPoint fidelity and screen-reader review are on the [owner checklist](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/owner-checklist.md).
+Status: **Done** (definition of done, 2026-12-13). Keeping presentations in Files is [PRD 0043](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Done/0043-office-editors-require-files.md). This PRD holds the shared Presentations context and Increment 1. Done: [0016-2 workspace, sharing and review](0016-2-presentations-sharing-and-review.md), [0016-3 collaborative editing](0016-3-presentations-collaboration.md) and [0016-4 Office interoperability and the Files resource provider](0016-4-presentations-office-interoperability.md). The outstanding qualification below is release or manual work: production, licensing, advisories, performance and the presenter session-expiry check are in [PRD 0061](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0061-foundation-release-qualification.md); PowerPoint fidelity and screen-reader review are on the [owner checklist](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/owner-checklist.md).
 
 ## Increment 1 acceptance
 
@@ -21,7 +21,7 @@ Status: **Done** (definition of done, 2026-12-13). Keeping presentations in File
 
 ## Amendment (2026-12-13): Presentations requires Files
 
-The owner decided on 2026-12-12 that Documents, Spreadsheets and Presentations keep their documents in Files and share through it, and that installing an editor installs Files ([decision register](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/decisions.md#product-architecture-directive-answers-owner-directed-2026-12-12)). The statements marked *Superseded* in this PRD no longer apply. The manifest, cycle, installer and data-ownership work this needs for all three editors is [PRD 0043](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Todo/0043-office-editors-require-files.md).
+The owner decided on 2026-12-12 that Documents, Spreadsheets and Presentations keep their documents in Files and share through it, and that installing an editor installs Files ([decision register](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/decisions.md#product-architecture-directive-answers-owner-directed-2026-12-12)). The statements marked *Superseded* in this PRD no longer apply. The manifest, cycle, installer and data-ownership work this needs for all three editors is [PRD 0043](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/prds/Done/0043-office-editors-require-files.md).
 
 ## Outstanding qualification
 
@@ -30,7 +30,7 @@ The owner decided on 2026-12-12 that Documents, Spreadsheets and Presentations k
 | Dependency vulnerability advisories | Complete review of the pinned dependency graph using an approved advisory process. External metadata submission remains subject to approval. |
 | PowerPoint and Impress fidelity | Qualify imported and exported files with the actual products across the documented subsets. |
 | Public redistribution | Verify the adopted source license and shipped binary, dependency and font notices before public distribution. |
-| Cross-window presenter synchronization | Exercise authenticated presenter and audience windows, reconnect and session expiry through the native Shell. |
+| Cross-window presenter synchronization | Passed on Compose through the native Shell on 2026-12-28 ([record](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/verification-prd-0061-application.md)). Restricted K3s, and a run with the merged and pinned release, remain. |
 | Accessibility | Complete keyboard, assistive technology and contrast qualification across editor and playback. |
 | Sustained enterprise performance | Measure concurrent editing and opening, representative rich decks, long-running storage growth and recovery. |
 | Production release | Complete the applicable recovery, security and release gates. |
