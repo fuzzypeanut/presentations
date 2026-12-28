@@ -183,8 +183,22 @@
   let audienceError = $state('');
   /** Set after a failed attempt to load. The editor keeps trying by itself. */
   let tryNow = $state<(() => void) | undefined>();
-  const waiting = (now: () => void) => { tryNow = now; };
-  const loading = $derived(audienceError || (tryNow ? 'The presentation could not be loaded yet. Presentations keeps trying.' : 'Loading presentation…'));
+  /** Set from a click on "Try again" until that attempt has failed. */
+  let trying = $state(false);
+  /** An attempt that the member asked for has failed. Without this, a quick refusal looks as if nothing had happened. */
+  let stillAway = $state(false);
+  const waiting = (now: () => void) => {
+    tryNow = now;
+    if (trying) stillAway = true;
+    trying = false;
+  };
+  const tryAgain = () => {
+    if (trying) return;
+    trying = true;
+    tryNow?.();
+  };
+  const loading = $derived(audienceError || (trying || !tryNow ? 'Loading presentation…'
+    : stillAway ? 'The presentation still could not be loaded. Presentations keeps trying.' : 'The presentation could not be loaded yet. Presentations keeps trying.'));
 
   /* ------------------------------------------------------------ theme */
   let systemDark = $state(typeof matchMedia !== 'undefined' && matchMedia('(prefers-color-scheme: dark)').matches);
@@ -334,7 +348,7 @@
   {:else}
     <div class="boot">
       <p role={audienceError ? 'alert' : 'status'}>{loading}</p>
-      {#if tryNow && !audienceError}<button onclick={tryNow}>Try again</button>{/if}
+      {#if tryNow && !audienceError}<button class="retry" aria-disabled={trying} onclick={tryAgain}>Try again</button>{/if}
     </div>
   {/if}
 {:else if restricted}
@@ -342,7 +356,7 @@
   <button onclick={A.returnToLibrary}>Return to Presentations</button>
 {:else if hostedId && !ready}
   <p role={audienceError ? 'alert' : 'status'}>{loading}</p>
-  {#if tryNow && !audienceError}<button onclick={tryNow}>Try again</button>{/if}
+  {#if tryNow && !audienceError}<button class="retry" aria-disabled={trying} onclick={tryAgain}>Try again</button>{/if}
 {:else}
   <div class="app-shell" class:hosted={!!hostedId} data-testid="app" data-ready={ready}>
     <MenuBar hosted={!!hostedId} />
@@ -411,6 +425,7 @@
 {/if}
 
 <style>
+  .retry[aria-disabled='true'] {opacity:.6;}
   .collaboration {display:flex; flex-wrap:wrap; align-items:center; gap:.5rem; padding:.35rem .75rem; border-block-end:1px solid var(--c-border);}
   .collaboration button {padding:.25rem .5rem; border:1px solid var(--c-border); border-radius:4px; color:inherit; background:var(--c-bg);}
   .collaboration button[aria-pressed=true] {border-color:var(--c-accent);}
