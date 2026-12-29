@@ -6,7 +6,7 @@ import type {
   ShapeElement, ShapeKind, Slide, SlideElement, Stroke, TableElement, TextBody, TransitionKind,
 } from '../../model/types';
 import type { FidelityIssue, ImportResult } from '../../adapters/interfaces';
-import { attr, bytesToBase64, descendants, imageDims, kid, kids, mimeFromName, num, parseXml, textOf } from '../xml';
+import { attr, bytesToBase64, descendants, imageDims, importedMime, kid, kids, num, parseXml, textOf } from '../xml';
 import { createPresentation, noStroke } from '../../model/defaults';
 import { normalizeParagraph, SOFT_BREAK } from '../../model/text';
 import { uid } from '../../model/util';
@@ -250,12 +250,8 @@ async function picture(href: string, ctx: Ctx): Promise<string | null> {
     ctx.issues.push({ severity: 'loss', feature: 'Empty image', detail: `${href.split('/').pop()} has no content and was left out.`, slide: ctx.slideNo });
     return null;
   }
-  let mime = mimeFromName(href);
-  if (mime === 'application/octet-stream') mime = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : 'image/png';
-  if (/emf|wmf|tiff/.test(mime)) {
-    ctx.issues.push({ severity: 'loss', feature: 'Image format', detail: `${mime} image cannot be shown in a browser.`, slide: ctx.slideNo });
-    return null;
-  }
+  const mime = importedMime(bytes, href, ctx.slideNo, ctx.issues);
+  if (!mime) return null;
   const d = imageDims(bytes) ?? { w: 400, h: 300 };
   const id = uid('asset');
   ctx.assets[id] = { id, mime, data: `data:${mime};base64,${bytesToBase64(bytes)}`, w: d.w, h: d.h, name: href.split('/').pop() };

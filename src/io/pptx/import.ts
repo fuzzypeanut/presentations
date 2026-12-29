@@ -10,7 +10,7 @@ import type {
 } from '../../model/types';
 import { SHAPE_KINDS } from '../../model/types';
 import type { FidelityIssue, ImportResult } from '../../adapters/interfaces';
-import { attr, relId, bytesToBase64, descendants, fromEmu, imageDims, kid, kids, mimeFromName, num, parseXml, path, textOf } from '../xml';
+import { attr, relId, bytesToBase64, descendants, fromEmu, imageDims, importedMime, kid, kids, num, parseXml, path, textOf } from '../xml';
 import { createPresentation, noStroke } from '../../model/defaults';
 import { normalizeParagraph, SOFT_BREAK } from '../../model/text';
 import { hexToRgb, rgbToHex, uid } from '../../model/util';
@@ -373,11 +373,8 @@ async function asset(target: string, ctx: Ctx): Promise<string | null> {
     ctx.issues.push({ severity: 'loss', feature: 'Empty image', detail: `${target.split('/').pop()} has no content and was left out.`, slide: ctx.slideNo });
     return null;
   }
-  const mime = mimeFromName(target);
-  if (mime === 'image/x-emf' || mime === 'image/x-wmf' || mime === 'image/tiff') {
-    ctx.issues.push({ severity: 'loss', feature: 'Image format', detail: `${target.split('/').pop()} (${mime}) cannot be shown in a browser and was left out.`, slide: ctx.slideNo });
-    return null;
-  }
+  const mime = importedMime(bytes, target, ctx.slideNo, ctx.issues);
+  if (!mime) return null;
   const dims = imageDims(bytes) ?? { w: 400, h: 300 };
   const id = uid('asset');
   ctx.assets[id] = { id, mime, data: `data:${mime};base64,${bytesToBase64(bytes)}`, w: dims.w, h: dims.h, name: target.split('/').pop() };
