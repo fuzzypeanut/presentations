@@ -347,3 +347,12 @@ describe('hosted collaboration', () => {
     expect(nameOf(await latest(server, id), 0, 0)).toBe('Offline');
   });
 });
+
+describe('the limit of the stored presentations', () => {
+  it('names the reason and the remedy when no presentation can be stored', async () => {
+    const refusal = (code: string) => new HostedPresentations(async () => { throw Object.assign(new Error('Refused.'), { status: 413, code }); }, 'household', 'ana');
+    const doc = createPresentation();
+    await expect(refusal('STORAGE_LIMIT').create(doc)).rejects.toThrow(/space for your presentations is full.*Deleting presentations does not free space.*administrator/);
+    await expect(refusal('DECK_TOO_LARGE').create(doc)).rejects.toThrow('Refused.');
+  });
+});

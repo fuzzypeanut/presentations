@@ -89,6 +89,7 @@ impl office::Provider for App {
         -> Result<office::Resource,office::Fault>
     {
         if title.chars().count()>160 { return Err(office::INVALID); }
+        decks::has_room(tx,who).await?;
         let id = Uuid::new_v4();
         let empty = if source.is_some() { String::new() } else { empty_deck().to_string() };
         let _room = room(who,source.unwrap_or(empty.as_bytes())).await?;
@@ -190,7 +191,7 @@ impl Snapshot<'_,'_> {
         let row: (Option<String>, i32) = sqlx::query_as(
             "SELECT CASE WHEN body_bytes<=$6 THEN body::text END,COALESCE(body_bytes,0)
                FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3 AND part=$4 AND revision<=$5
-               ORDER BY revision DESC LIMIT 1")
+               AND (superseded IS NULL OR superseded>$5)")
             .bind(self.org).bind(self.owner).bind(self.id).bind(key).bind(self.revision).bind((*self.remaining*2) as i32)
             .fetch_optional(&mut **self.tx).await?.ok_or(office::UNAVAILABLE)?;
         // The spaces that PostgreSQL adds do not count. They at most double a text.

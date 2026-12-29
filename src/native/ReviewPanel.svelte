@@ -8,7 +8,22 @@
       onrestore: (revision: number) => Promise<void>} = $props();
   let grants = $state<Grant[]>([]);
   let items = $state<Review[]>([]);
-  let revisions = $state<{id: string; label: string; created: string}[]>([]);
+  type Entry = {id: string; label: string; created: string};
+  let revisions = $state<Entry[]>([]);
+  // The pages after the first one. Only the first one is loaded again while the panel is open.
+  let older = $state<Entry[]>([]);
+  let before = $state<number | null>(null);
+  let paused = $state(false);
+  const oldest = $derived(Number(revisions.at(-1)?.id ?? 0));
+  const shown = $derived([...revisions, ...older.filter(entry => Number(entry.id) < oldest)]);
+
+  async function loadRevisions(current = () => true) {
+    const next = await service.list(id);
+    if (!current()) return;
+    revisions = next;
+    paused = service.paused;
+    if (!older.length) before = service.before;
+  }
   let recipient = $state<ShareRecipient>();
   let pickerKey = $state(0);
   let access = $state<Grant['role']>('viewer');
@@ -25,6 +40,7 @@
     let active = true;
     let updating = false;
     if (selected === 'comments') { items = []; reply = null; }
+    if (selected === 'history') older = [];
     const load = async () => {
       if (updating) return;
       updating = true;
@@ -33,8 +49,7 @@
           const next = await service.grants(id);
           if (active) grants = next.entries;
         } else if (selected === 'history') {
-          const next = await service.list(id);
-          if (active) revisions = next;
+          await loadRevisions(() => active);
         } else {
           const next = await service.comments(id, slide);
           if (active) items = next.items;
@@ -134,14 +149,21 @@
         if (pendingRestore === null) return;
         await onrestore(pendingRestore);
         pendingRestore = null;
-        revisions = await service.list(id);
+        await loadRevisions();
       })}>Confirm restore</button>
       <button onclick={() => pendingRestore = null}>Cancel</button>
     {/if}
-    <ul>{#each revisions as revision (revision.id)}
+    {#if paused}<p role="status">Many large changes were made in the last 30 days. Until space is free again, the revision before a large change is not always kept. Revisions at regular intervals are still kept.</p>{/if}
+    <ul>{#each shown as revision (revision.id)}
       <li><span>{revision.label} · {new Date(revision.created).toLocaleString()}</span>
         <button disabled={busy} onclick={() => pendingRestore = Number(revision.id)}>Restore revision {revision.id}</button></li>
     {/each}</ul>
+    {#if before}<button disabled={busy} onclick={() => task(async () => {
+      if (!before) return;
+      const next = await service.list(id, before);
+      older = [...older, ...next];
+      before = service.before;
+    })}>Show older revisions</button>{/if}
   {/if}
 </section>
 

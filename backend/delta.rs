@@ -120,7 +120,7 @@ impl Room {
     pub(crate) async fn part(&self, db: &mut PgConnection, org: &str, deck: Uuid, key: &str, revision: i64) -> Result<String, Fault> {
         let (size,body): (Option<i32>,Option<String>) = sqlx::query_as(
             "SELECT body_bytes,CASE WHEN body_bytes<=$5 THEN body::text END FROM deck_part
-             WHERE organization=$1 AND deck_id=$2 AND part=$3 AND revision<=$4 ORDER BY revision DESC LIMIT 1")
+             WHERE organization=$1 AND deck_id=$2 AND part=$3 AND revision<=$4 AND (superseded IS NULL OR superseded>$4)")
             .bind(org).bind(deck).bind(key).bind(revision).bind(self.part as i32).fetch_optional(db).await?.ok_or(STALE)?;
         if size.is_none() { return Err(STALE); }
         body.ok_or(UNAVAILABLE)

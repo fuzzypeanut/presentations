@@ -48,7 +48,11 @@ async function mount(page, offline = false, actorId = 'one', editor = false) {
           if (query.has('part')) return window.deck.parts.find(part => part.key === query.get('part')).body;
           if (query.has('sync')) return {revision:window.remote ?? 1, role:window.role ?? 'owner', peers:[], parts:[], reset:false};
           if (query.has('draftKey')) return {key:'A'.repeat(43)};
-          if (query.has('history')) return {items:[{revision:1, changedAt:'2026-01-01T00:00:00Z', operation:'create'}]};
+          if (query.has('history')) {
+            const entry = revision => ({revision, changedAt:'2026-01-01T00:00:00Z', operation:revision === 1 ? 'create' : 'save'});
+            if (window.long && !query.has('at')) return {items:[9, 8].map(entry), before:8, paused:true};
+            return {items:[entry(1)], before:null, paused:false};
+          }
           if (query.get('id')) return {id:window.deck.id, revision:1, title:'Example', role:'owner', starred:false,
             updatedAt:'2026-01-01T00:00:00Z'};
           return {items:[],next:null};
@@ -222,7 +226,21 @@ try {
   // Members who may not edit do not get the revision history, also when the role changes while the panel is open.
   const history = second.getByRole('button', {name:'Revision history'});
   await history.click();
-  await second.getByRole('region', {name:'Revision history'}).waitFor();
+  const revisions = second.getByRole('region', {name:'Revision history'});
+  await revisions.getByText(/^create · /).waitFor();
+  assert.equal(await revisions.getByText(/not always kept/).count(), 0);
+  assert.equal(await revisions.getByRole('button', {name:'Show older revisions'}).count(), 0);
+  // The history is long, and large changes find no more space. The panel loads its first page again every two seconds.
+  await second.evaluate(() => { window.long = true; });
+  await revisions.getByRole('status').getByText(/revision before a large change is not always kept/).waitFor();
+  await revisions.getByRole('button', {name:'Show older revisions'}).click();
+  await revisions.getByRole('button', {name:'Restore revision 1'}).waitFor();
+  await second.waitForTimeout(2500);
+  assert.deepEqual(await revisions.getByRole('button', {name:/^Restore revision/}).allTextContents(), [9, 8, 1].map(id => 'Restore revision ' + id));
+  assert.equal(await revisions.getByRole('button', {name:'Show older revisions'}).count(), 0);
+  assert.equal(await revisions.getByRole('status').count(), 1);
+  await second.evaluate(() => { window.long = false; });
+  console.log('PASS the revision history shows older pages, and says when it has no space before large changes');
   await second.evaluate(() => { window.role = 'viewer'; });
   await second.getByRole('region', {name:'Revision history'}).waitFor({state:'detached'});
   assert.equal(await history.count(), 0);

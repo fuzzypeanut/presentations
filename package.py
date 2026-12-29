@@ -148,13 +148,22 @@ manifest = {
                 "personal"
             ],
             "type": "number"
+        },
+        {
+            "id": "org.fuzzypeanut.presentations.member-storage",
+            "title": "Presentation space of each member",
+            "description": "In GiB, from 1 to 10000. Without a value it is 10. At the limit a member cannot store new presentations. Deleted presentations count, versions in the history do not.",
+            "levels": [
+                "server"
+            ],
+            "type": "number"
         }
     ],
     "permissions": {"definitions": [{"id":action,"description":"Manage your own presentations in this organization"}],
                     "requests": [{"id":action,"optional":False}]},
     "services": [{"id":"api","image":{"repository":repository,"digest":digest},"port":8080,
                   "health":{"liveness":health,"readiness":health},"resources":{"cpuMillis":250,"memoryMiB":384},
-                  "storage":{"database":True},"audit":True,"migration":{"targetRevision":"0006","mode":"expand"}}],
+                  "storage":{"database":True},"audit":True,"migration":{"targetRevision":"0007","mode":"expand"}}],
     "registrations": {"navigation":{"version":"1.0.0","parent":"org.fuzzypeanut.files"},
                       "contributions":[{"id":"open-editor","point":"org.fuzzypeanut.files.office-editors",
                                         "version":"1.0.0","handler":"open-editor","label":"Open in Presentations",

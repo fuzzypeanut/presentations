@@ -74,6 +74,7 @@ const STALE: Fault = Fault(StatusCode::PRECONDITION_FAILED, "STALE_DECK", "Reloa
 const REVISION: Fault = Fault(StatusCode::PRECONDITION_REQUIRED, "REVISION_REQUIRED", "The document revision is required.");
 const REPLAY: Fault = Fault(StatusCode::CONFLICT, "REQUEST_CONFLICT", "This request identifier was already used.");
 
+const FULL: Fault = Fault(StatusCode::PAYLOAD_TOO_LARGE, "STORAGE_LIMIT", "The space for your presentations is full.");
 const TOO_LARGE: Fault = Fault(StatusCode::PAYLOAD_TOO_LARGE, "DECK_TOO_LARGE", "This presentation is too large or too complex.");
 
 impl IntoResponse for Fault {

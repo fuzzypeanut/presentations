@@ -81,7 +81,14 @@ function assetParts(asset: Asset): Part[] {
   ];
 }
 
+/** The text for a refusal that trying again cannot change. */
+const full = 'The space for your presentations is full, so no new one can be stored. Deleting presentations does not free space. An administrator can raise the limit.';
+
 export class HostedPresentations implements PersistenceAdapter, RevisionHistoryAdapter {
+  /** Whether the presentation listed last has no space for a revision from before a large change. */
+  paused = false;
+  /** Where the revisions before the ones listed last begin, if there are any. */
+  before: number | null = null;
   private observed = new Map<string, Observed>();
   private pending = new Map<string, Receipt>();
   private attempts = new Map<string, Attempt>();
@@ -117,9 +124,9 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       body: receipt.body,
       }).then(response => { if (!kept) receipts.delete(replay); return response; });
     } catch (failure) {
-      const status = (failure as {status?: number})?.status;
+      const {status, code} = (failure ?? {}) as {status?: number; code?: string};
       if (status && status >= 400 && status < 500 && !transient(failure)) receipts.delete(replay);
-      throw failure;
+      throw code === 'STORAGE_LIMIT' ? Object.assign(new Error(full), {status, code}) : failure;
     }
   }
 
@@ -129,11 +136,13 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     );
   }
 
-  async list(docId?: string): Promise<any> {
+  async list(docId?: string, before?: number): Promise<any> {
     if (!docId) return (await this.page()).items.map(item => ({ ...item, modified: item.updatedAt }));
-    const result = await this.request<{ items: { revision: number; changedAt: string; operation: string }[] }>(
-      path + '?' + new URLSearchParams({ id: docId, history: 'true' }),
+    const result = await this.request<{ items: { revision: number; changedAt: string; operation: string }[]; before?: number | null; paused?: boolean }>(
+      path + '?' + new URLSearchParams({ id: docId, history: 'true', ...(before ? { at: String(before) } : {}) }),
     );
+    this.paused = result.paused ?? false;
+    this.before = result.before ?? null;
     return result.items.map(item => ({
       id: String(item.revision), docId, created: item.changedAt,
       label: item.operation === 'save' ? 'Autosave' : item.operation,

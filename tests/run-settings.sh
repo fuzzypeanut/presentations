@@ -133,6 +133,80 @@ echo "PASS no lock on a deck waits for the groups of a member"
 database >/dev/null <<<"INSERT INTO deck_group_grant (organization,deck_id,group_id,role) SELECT organization, id, 'group-' || n, 'viewer' FROM deck, generate_series(1,200) n WHERE title='Shared'"
 script=content fixture groups
 database >/dev/null <<<"DELETE FROM deck_group_grant WHERE group_id LIKE 'group-%'"
+# The history. The sums that the service keeps must match the stored parts, and only parts without a kept revision are marked.
+counted() {
+    [[ $(database <<'SQL'
+WITH held AS (
+    SELECT p.*,(SELECT max(k.revision) FROM deck_mutation k WHERE k.organization=p.organization AND k.deck_id=p.deck_id
+        AND k.kept IS NOT NULL AND k.revision>=p.revision AND k.revision<p.superseded) AS holder
+    FROM deck_part p WHERE p.superseded IS NOT NULL
+)
+SELECT (SELECT count(*) FROM held WHERE unkept<>(holder IS NULL))
+    + (SELECT count(*) FROM deck_mutation k WHERE k.kept_bytes<>(SELECT coalesce(sum(pg_column_size(h.body)),0) FROM held h
+        WHERE k.kept IS NOT NULL AND (h.organization,h.deck_id,h.holder)=(k.organization,k.deck_id,k.revision)))
+    + (SELECT count(*) FROM deck d, generate_series(1,3) kind WHERE d.history_bytes[kind]<>(SELECT coalesce(sum(k.kept_bytes),0)
+        FROM deck_mutation k WHERE (k.organization,k.deck_id,k.kept)=(d.organization,d.id,kind)))
+SQL
+) == 0 ]] || { echo "FAIL the size of the history"; exit 1; }
+}
+older() { database <<<"UPDATE deck_mutation SET occurred_at=occurred_at-interval '$1'" >/dev/null; }
+script=history fixture begin
+counted
+history="'$(docker run --rm --network none -v "$root/client:/fixture:ro" "$python" cat /fixture/history)'"
+database <<<"DELETE FROM deck_part WHERE unkept" >/dev/null
+script=history fixture gone
+script=history fixture large
+counted
+database <<<"INSERT INTO deck_grant SELECT organization, id, '46de3c9a-04d8-41ce-a54e-dde67e4dcbac', 'editor' FROM deck WHERE title IN ('History','Losses')" >/dev/null
+database <<<"UPDATE deck_mutation SET occurred_at=now() WHERE deck_id=(SELECT id FROM deck WHERE title='Losses')" >/dev/null
+script=history fixture losses
+older '2 minutes'
+script=history fixture joined
+older '6 minutes'
+script=history fixture aged
+counted
+# 1 GiB more than there is fills the share. For the last step it belongs to the oldest of these revisions.
+database <<<"UPDATE deck SET history_bytes[3]=history_bytes[3]+1073741824 WHERE id=$history" >/dev/null
+script=history fixture crowded
+database <<<"UPDATE deck_mutation SET kept_bytes=kept_bytes+1073741824,kept_at=kept_at-interval '31 days' WHERE deck_id=$history
+    AND revision=(SELECT min(revision) FROM deck_mutation WHERE deck_id=$history AND kept=3)" >/dev/null
+script=history fixture freed
+database <<<"UPDATE deck SET history_bytes[3]=history_bytes[3]-1073741824 WHERE id=$history" >/dev/null
+counted
+script=history fixture heavy
+database <<<"UPDATE deck_part SET superseded_at=superseded_at-interval '2 minutes'" >/dev/null
+script=history fixture lighter
+[[ $(database <<<"SELECT sum(pg_column_size(body)) BETWEEN 16777216 AND 20971520 FROM deck_part WHERE unkept") == t ]]
+echo "PASS replaced parts that no kept revision has give their space back"
+counted
+# What the previous release does after the migration, or after a rollback.
+heavy="'$(docker run --rm --network none -v "$root/client:/fixture:ro" "$python" cat /fixture/heavy)'"
+database >/dev/null <<SQL
+BEGIN;
+INSERT INTO deck_part (organization,actor,deck_id,part,revision,body) SELECT organization,actor,deck_id,part,17,jsonb_set(body,'{notes}','"changed"')
+    FROM deck_part WHERE deck_id=$heavy AND part='slide:s1' AND superseded IS NULL;
+UPDATE deck SET revision=17 WHERE id=$heavy AND revision=16;
+INSERT INTO deck_mutation (organization,actor,request_id,digest,deck_id,action,revision,audit_delivered_at)
+    SELECT organization,actor,gen_random_uuid(),'',id,'save',17,now() FROM deck WHERE id=$heavy;
+COMMIT;
+SQL
+script=history fixture later
+database <<<"UPDATE deck_part SET superseded_at=superseded_at-interval '2 minutes' WHERE superseded_at IS NOT NULL" >/dev/null
+script=history fixture complete
+# The history of a member takes 40 GiB. It leaves the space for presentations alone.
+database <<<"UPDATE deck SET history_bytes[1]=history_bytes[1]+42949672960 WHERE id=$history" >/dev/null
+script=history fixture room
+database <<<"UPDATE deck SET history_bytes[1]=history_bytes[1]-42949672960 WHERE id=$history" >/dev/null
+# A space of nothing cannot be set. It stands for a full one.
+database <<<"UPDATE editor_settings SET choices=jsonb_set(choices,'{org.fuzzypeanut.presentations.member-storage}','0') WHERE organization='' AND member=''" >/dev/null
+script=history fixture full
+database <<<"UPDATE editor_settings SET choices=jsonb_set(choices,'{org.fuzzypeanut.presentations.member-storage}','20') WHERE organization='' AND member=''" >/dev/null
+[[ $(database <<'SQL'
+SELECT has_table_privilege(rolname, 'deck_part', 'UPDATE, DELETE, TRUNCATE') OR has_any_column_privilege(rolname, 'deck_part', 'UPDATE')
+FROM pg_roles WHERE rolname IN ('fp_presentations_r', 'fp_presentations_runtime')
+SQL
+) == f ]]
+echo "PASS the application itself cannot change or delete parts"
 script=limits fixture
 # Connections and buffers give the memory back.
 sleep 2
