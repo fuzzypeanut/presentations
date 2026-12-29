@@ -164,6 +164,53 @@ async function editDuringRestore(page) {
   await page.waitForFunction(() => document.querySelector('[aria-label="Presentation title"]').value === 'During the restore');
   console.log('PASS an edit made during the restore of an earlier revision stays in its draft');
 }
+// The Shell's policy refuses style elements. The print dialog must get the size of the slides all the same, without the
+// frame of the workspace around them, and nothing may stay behind for other applications.
+async function printing() {
+  const page = await open();
+  await openEditor(page);
+  await page.getByRole('button', {name:'New slide', exact:true}).first().click();
+  await page.evaluate(() => {
+    const [header, nav] = ['header', 'nav'].map(name => document.body.insertBefore(document.createElement(name), document.querySelector('main')));
+    header.textContent = nav.textContent = 'Workspace';
+    document.querySelector('main').style.padding = '40px';
+    window.refused = [];
+    document.addEventListener('securitypolicyviolation', event => {
+      // setTextHtml sets the refused style attributes of slide text again in a way that the policy allows.
+      if (event.violatedDirective !== 'style-src-attr') window.refused.push(event.violatedDirective);
+    });
+    window.print = () => { window.ready = true; };
+  });
+  const sheets = () => page.evaluate(() => document.adoptedStyleSheets.length + document.querySelectorAll('style').length);
+  const before = await sheets();
+  const start = notes => page.evaluate(notes => { window.ready = false; window.dispatchEvent(new CustomEvent('fp-print', {detail:{notes}})); }, notes);
+  for (const [notes, width, height] of [[false, 720, 405], [true, 612, 792]]) {
+    await start(notes);
+    await page.waitForFunction(() => window.ready);
+    await page.emulateMedia({media:'print'});
+    assert.equal(await page.getByText('Workspace').first().isVisible(), false);
+    if (!notes) assert.deepEqual(await page.locator('.print-page').evaluateAll(nodes => nodes.map(node => {
+      const {x, y, width, height} = node.getBoundingClientRect();
+      return [x, y, width, height].map(Math.round);
+    })), [[0, 0, 960, 540], [0, 540, 960, 540]]);
+    await page.emulateMedia({media:null});
+    const pdf = (await page.pdf({preferCSSPageSize:true})).toString('latin1');
+    const pages = [...pdf.matchAll(/\/MediaBox\s*\[([^\]]+)\]/g)].map(match => match[1].trim().split(/\s+/).map(value => Math.round(Number(value))));
+    assert.deepEqual(pages, Array(2).fill([0, 0, width, height]));
+    // The print view is gone when printing ends.
+    await page.locator('.print-root').waitFor({state:'detached'});
+    assert.equal(await sheets(), before);
+    assert.equal(await page.getByText('Workspace').first().isVisible(), true);
+  }
+  // The same when the editor closes while it prints.
+  await start(false);
+  await page.waitForFunction(() => window.ready);
+  assert.equal(await sheets(), before + 1);
+  await page.evaluate(() => window.instance.unmount());
+  assert.equal(await sheets(), 0);
+  assert.deepEqual(await page.evaluate(() => window.refused), []);
+  console.log('PASS slides and notes are printed at their size under the policy of the Shell, and nothing stays behind');
+}
 async function command(page, ...labels) {
   await page.getByTestId('menu-view').click();
   for (const label of labels) await page.getByRole('menuitem', {name:label}).last().click();
@@ -248,6 +295,7 @@ try {
   await history.waitFor();
   await second.evaluate(() => { window.role = undefined; });
   console.log('PASS only the owner and editors get the revision history');
+  await printing();
   await draftOnClose(second);
   await editDuringRestore(second);
   await openEditor(second, true);
