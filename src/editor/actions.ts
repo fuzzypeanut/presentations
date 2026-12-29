@@ -520,7 +520,10 @@ export function present(mode: 'show' | 'presenter', fromStart = false) {
 
 /* -------------------------------------------------------------- files */
 
-let fileHost: { create(doc?: Presentation): Promise<void>; open(id: string): void; library(): void } | undefined;
+interface Report { title: string; issues: FidelityIssue[] }
+/** Import reports by presentation. The workspace opens a new presentation in a new mount, which then shows its report. */
+export const importReports = new Map<string, Report>();
+let fileHost: { create(doc?: Presentation, report?: Report): Promise<void>; open(id: string): void; library(): void } | undefined;
 export function configureFileHost(host: typeof fileHost) {
   fileHost = host;
   if (saveTimer) clearTimeout(saveTimer);
@@ -610,10 +613,11 @@ export async function importFile(f: File) {
     if (!(await saveNow())) return;
     if (f.size > 32 * 1024 * 1024) throw new Error('This presentation file exceeds 32 MiB.');
     const { doc, issues } = await fmt.import(await f.arrayBuffer(), f.name);
-    if (fileHost) { await fileHost.create(doc); return; }
+    const title = `Imported ${f.name}`;
+    if (fileHost) { await fileHost.create(doc, issues.length ? { title, issues } : undefined); return; }
     ed.replaceDoc(doc);
     await saveNow();
-    if (issues.length) ed.dialog = { kind: 'report', data: { title: `Imported ${f.name}`, issues } };
+    if (issues.length) reportIssues(title, issues);
     else ed.toast(`Opened ${f.name}`);
   } catch (e) {
     console.error(e);

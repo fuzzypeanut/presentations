@@ -13,7 +13,9 @@ severities:
 - **Note**: for information only.
 
 Issues are counted per feature and slide. The app shows them in the *File
-fidelity report* dialog whenever something other than notes was found.
+fidelity report* dialog: after an import whenever something was found, after an
+export whenever something other than notes was found. The installed application
+opens an imported file as a new presentation and shows the report there.
 
 ## Independent compatibility checks
 
