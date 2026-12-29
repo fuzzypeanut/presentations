@@ -99,7 +99,7 @@ pub(crate) fn merge_objects(base: &str, head: &str, changes: &[ObjectUpdate]) ->
 }
 
 /// Memory for one request that changes a deck, and the largest stored part that fits into it.
-pub(crate) struct Room { _permit: Permit, part: usize }
+pub(crate) struct Room { _permit: Permit, _turn: Option<tokio::sync::SemaphorePermit<'static>>, part: usize }
 
 /// Must run before the request takes a database connection. `changed` are the slides in which single objects change.
 pub(crate) async fn room(app: &App, who: &Claims, id: Uuid, body: usize, changed: &[&str]) -> Result<Room, Fault> {
@@ -111,7 +111,8 @@ pub(crate) async fn room(app: &App, who: &Claims, id: Uuid, body: usize, changed
     };
     // The slide at two revisions, the copies of their objects and of the result, and the result on its way to the database.
     let bytes = part*6+body*4+64*1024;
-    Ok(Room {_permit:WORK.reserve(Some(who.sub),bytes).await?,part})
+    let permit = WORK.reserve(Some(who.sub),bytes).await?;
+    Ok(Room {_permit:permit,_turn:json::turn(body.max(part)).await?,part})
 }
 
 impl Room {

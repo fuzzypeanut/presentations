@@ -4,6 +4,7 @@ import hashlib
 import json
 import ssl
 import sys
+import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 from uuid import uuid4
@@ -38,9 +39,14 @@ def packed(value):
 def together(count, call, refusals=()):
     """Every call ends with an answer: either the result or a refusal that asks to try again."""
     with ThreadPoolExecutor(count) as pool:
-        answers = [task.result() for task in [pool.submit(call, number) for number in range(count)]]
+        def timed(number):
+            started = time.monotonic()
+            return call(number), round(time.monotonic() - started, 1)
+        ended = list(pool.map(timed, range(count)))
+    # The time tells who refused: Authorization after about 1.3 seconds, the memory after 2, the limit for a request after 60.
+    print("  ", " ".join(f"{answer[0]}:{seconds}s" for answer, seconds in ended), flush=True)
+    answers = [answer for answer, _ in ended]
     statuses = [status for status, _ in answers]
-    print("  ", statuses, flush=True)
     assert set(statuses) <= {200, 201, 400, 412, 413, 422, 503, *refusals}, statuses
     return answers
 
@@ -76,7 +82,8 @@ def dense():
     for count in (1, 6):
         start = b'{"operation":"create","id":"%s","requestId":"%s","title":"Dense","slideCount":1,"parts":[{"key":"meta","body":{"slideIds":["first"],"assetIds":[],"later":['
         answers = together(count, lambda number: send("decks", filled(SAVE, start % (str(uuid4()).encode(), str(uuid4()).encode()), b"0]}}]}"), "POST", member(number)))
-        assert not {500} & {status for status, _ in answers}
+        # There is memory for all six, so none is refused.
+        assert {status for status, _ in answers} == {200}
     ready()
     print("PASS saves with very many small values leave the service available", flush=True)
 

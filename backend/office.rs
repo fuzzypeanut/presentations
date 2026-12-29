@@ -28,11 +28,12 @@ pub(super) async fn transfers(request: axum::extract::Request, next: axum::middl
 }
 
 /// Memory for the tree of a whole deck, and for the copies of its text on the way to the database.
-async fn room(who: &Claims, deck: &[u8]) -> Result<json::Permit,office::Fault> {
+async fn room(who: &Claims, deck: &[u8]) -> Result<(json::Permit,Option<tokio::sync::SemaphorePermit<'static>>),office::Fault> {
     let size = json::scan(deck,&json::Limits {depth:MAX_DEPTH+1,..LIMITS}).map_err(|_|office::FAILED)?;
     if size.written>CONTRACT_LIMIT { return Err(office::FAILED); }
     // At most two transfers run at once, so the others still get a database connection while this one waits.
-    Ok(json::WORK.reserve(Some(who.sub),size.bytes+deck.len()*3+64*1024).await.map_err(Fault::from)?)
+    let permit = json::WORK.reserve(Some(who.sub),size.bytes+deck.len()*3+64*1024).await.map_err(Fault::from)?;
+    Ok((permit,json::turn(deck.len()).await.map_err(Fault::from)?))
 }
 
 impl From<Fault> for office::Fault {
