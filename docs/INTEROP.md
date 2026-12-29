@@ -15,7 +15,9 @@ severities:
 Issues are counted per feature and slide. The app shows them in the *File
 fidelity report* dialog: after an import whenever something was found, after an
 export whenever something other than notes was found. The installed application
-opens an imported file as a new presentation and shows the report there.
+opens an imported file as a new presentation and shows the report there. When an
+export ends after another presentation was opened, its report waits until its own
+presentation is open again.
 
 ## Independent compatibility checks
 

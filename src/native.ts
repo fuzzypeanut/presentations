@@ -5,7 +5,7 @@ import Library from './native/Library.svelte';
 import { configureAdapters, createLocalAdapters } from './adapters/local';
 import { createPresentation } from './model/defaults';
 import { ed } from './editor/store.svelte';
-import { configureFileHost, importReports } from './editor/actions';
+import { configureFileHost, waitingReports } from './editor/actions';
 import { draftsWritten } from './native/drafts';
 import { openedByReload } from './show/session';
 import { bundledFonts, installFonts } from './native/fonts';
@@ -85,7 +85,7 @@ export async function mount(target: HTMLElement, context: Context) {
   configureFileHost({
     create: async (doc, report) => {
       const created = await service.create(doc);
-      if (report) importReports.set(created.id, report);
+      if (report) waitingReports.set(created.id, report);
       navigate('/presentation/' + created.id);
     },
     open: id => navigate('/presentation/' + id),
