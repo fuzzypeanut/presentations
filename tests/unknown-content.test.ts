@@ -195,7 +195,7 @@ describe('files that this release cannot read safely', () => {
     }
     const large = 'data:video/webm;base64,' + 'A'.repeat(24 * 1024 * 1024);
     expect(asset(video(large.slice(0, -24)))().assets.movie.data).toHaveLength(24 * 1024 * 1024 - 1);
-    for (const data of [undefined, '', 7, 'data:video/webm,x', 'data:video/webm;base64,AAA', 'data:video/webm;base64,AB==', 'data:image/png;base64,', 'blob:x', large]) {
+    for (const data of [undefined, '', 7, 'data:video/webm,x', 'data:video/webm;base64,AAA', 'data:video/webm;base64,AB==', 'data:image/png;base64,?', 'blob:x', large]) {
       expect(asset(video(data)), String(data).slice(0, 40)).toThrow('could not be read');
     }
     for (const value of [null, { id: 'movie', data: 'data:video/webm;base64,AAAA' }, { ...video('data:video/webm;base64,AAAA'), mime: 'image/png' }]) {

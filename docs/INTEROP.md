@@ -118,7 +118,8 @@ release keeps them unchanged through editing, saving and export to this format:
   as the default. A picture or background without an image that this release can
   show is left out. The report of a PPTX, ODP or PDF export lists both.
 - Embedded files of unknown kinds are kept while anything refers to them. They
-  are never shown. Assets that are web addresses are removed, as before.
+  are never shown. Assets that are web addresses are removed, as before, and so
+  are images without content, which older imports of PPTX and ODP could store.
 - Unknown objects and files are never rendered, and nothing in unknown content
   is fetched. Unknown fields of a text do reach the page: the editor keeps them,
   escaped, in the `data-r` attribute of the text, and only reads them back.

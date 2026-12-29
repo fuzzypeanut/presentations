@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureAdapters, createLocalAdapters } from '../src/adapters/local';
 import { configureFileHost, saveNow } from '../src/editor/actions';
 import { ed } from '../src/editor/store.svelte';
-import { createPresentation } from '../src/model/defaults';
+import JSZip from 'jszip';
+import { exportOdp } from '../src/io/odp/export';
+import { importOdp } from '../src/io/odp/import';
+import { exportPptx } from '../src/io/pptx/export';
+import { importPptx } from '../src/io/pptx/import';
+import { createImage, createPresentation } from '../src/model/defaults';
 import type { Presentation, Slide } from '../src/model/types';
 import { transient } from '../src/native/availability';
 import { HostedPresentations } from '../src/native/services';
@@ -180,6 +185,33 @@ describe('hosted collaboration', () => {
     await expect(ana.load(id)).rejects.toThrow('newer version');
     expect(server.saves).toBe(saves);
   });
+
+  it.each([['PPTX', exportPptx, importPptx, 'ppt/media/image1.png'], ['ODP', exportOdp, importOdp, 'Pictures/img1.png']] as const)(
+    'opens an imported %s file with an empty picture for editing', async (_, write, read, picture) => {
+      const doc = createPresentation();
+      const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2xsAAAAASUVORK5CYII=';
+      for (const id of ['empty', 'whole']) {
+        doc.assets[id] = { id, mime: 'image/png', data, w: 1, h: 1 };
+        doc.slides[0].elements.push(createImage(id, 0, 0, 10, 10));
+      }
+      const zip = await JSZip.loadAsync((await write(doc)).data);
+      expect(zip.file(picture)).not.toBeNull();
+      zip.file(picture, new Uint8Array());
+      const { doc: imported } = await read(await zip.generateAsync({ type: 'uint8array' }));
+      expect(Object.values(imported.assets).map((asset) => asset.data).sort()).toEqual(['data:image/png;base64,', data]);
+
+      const server = new Server();
+      const ana = new HostedPresentations(server.request, 'household', 'ana');
+      const { id } = await ana.create(imported);
+      const opened = await ana.load(id);
+      expect(ana.unreadable(id)).toBe(false);
+      await ana.save({ ...opened, title: 'Renamed' });
+      const stored = await latest(server, id);
+      expect(server.at('meta').title).toBe('Renamed');
+      expect(stored.slides).toEqual(opened.slides);
+      expect(stored.slides[0].elements.filter((element) => element.type === 'image')).toHaveLength(2);
+      expect(Object.values(stored.assets).map((asset) => asset.data)).toEqual([data]);
+    });
 
   it('keeps its own save when an update from before that save arrives after it', async () => {
     const { server, id, ana, ben, mine, theirs } = await shared();

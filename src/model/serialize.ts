@@ -121,7 +121,13 @@ export const incomplete = (doc: Presentation) => {
     || lists.flat().some(({ elements }) => shortened.has(elements) || !distinct(elements));
 };
 
-/** Images are shown, so their fields are checked. Addresses are removed on purpose: nothing may be fetched. */
+/** The importers of PPTX and ODP store a picture file without content like this. */
+const EMPTY_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,$/i;
+
+/**
+ * Images are shown, so their fields are checked. Addresses are removed on purpose: nothing may be fetched.
+ * An empty image is removed too: it has nothing to lose.
+ */
 function normAssets(assets: any): Presentation['assets'] {
   const read: Presentation['assets'] = {};
   let lost = false;
@@ -130,7 +136,7 @@ function normAssets(assets: any): Presentation['assets'] {
       read[id] = { ...asset, id, w: Number.isFinite(asset.w) ? asset.w : 1, h: Number.isFinite(asset.h) ? asset.h : 1,
         name: typeof asset.name === 'string' ? asset.name : undefined };
     } else if (asset && isKeptFile(asset)) read[id] = { ...asset, id };
-    else if (typeof asset?.data !== 'string' || !/^\s*(?:https?:)?\/\//i.test(asset.data)) lost = true;
+    else if (typeof asset?.data !== 'string' || !/^\s*(?:https?:)?\/\//i.test(asset.data) && !EMPTY_IMAGE.test(asset.data)) lost = true;
   }
   if (lost) shortened.add(read);
   return read;
