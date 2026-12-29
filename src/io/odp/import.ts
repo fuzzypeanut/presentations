@@ -6,7 +6,7 @@ import type {
   ShapeElement, ShapeKind, Slide, SlideElement, Stroke, TableElement, TextBody, TransitionKind,
 } from '../../model/types';
 import type { FidelityIssue, ImportResult } from '../../adapters/interfaces';
-import { attr, bytesToBase64, descendants, imageDims, importedMime, kid, kids, num, parseXml, textOf } from '../xml';
+import { attr, bytesToBase64, descendants, imageDims, importedMime, kid, kids, num, parseXml, reportHidden, textOf } from '../xml';
 import { createPresentation, noStroke } from '../../model/defaults';
 import { normalizeParagraph, SOFT_BREAK } from '../../model/text';
 import { uid } from '../../model/util';
@@ -239,7 +239,11 @@ function geom(el: Element): Geo {
 }
 
 async function picture(href: string, ctx: Ctx): Promise<string | null> {
-  if (ctx.assetByPath.has(href)) return ctx.assetByPath.get(href)!;
+  const known = ctx.assetByPath.get(href);
+  if (known) {
+    reportHidden(ctx.assets[known].mime, href, ctx.slideNo, ctx.issues);
+    return known;
+  }
   const f = ctx.zip.file(href.replace(/^\.\//, ''));
   if (!f) {
     ctx.issues.push({ severity: 'loss', feature: 'Linked image', detail: `Image ${href} is not embedded and was left out.`, slide: ctx.slideNo });
@@ -252,6 +256,7 @@ async function picture(href: string, ctx: Ctx): Promise<string | null> {
   }
   const mime = importedMime(bytes, href, ctx.slideNo, ctx.issues);
   if (!mime) return null;
+  reportHidden(mime, href, ctx.slideNo, ctx.issues);
   const d = imageDims(bytes) ?? { w: 400, h: 300 };
   const id = uid('asset');
   ctx.assets[id] = { id, mime, data: `data:${mime};base64,${bytesToBase64(bytes)}`, w: d.w, h: d.h, name: href.split('/').pop() };

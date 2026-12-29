@@ -10,7 +10,7 @@ import type {
 } from '../../model/types';
 import { SHAPE_KINDS } from '../../model/types';
 import type { FidelityIssue, ImportResult } from '../../adapters/interfaces';
-import { attr, relId, bytesToBase64, descendants, fromEmu, imageDims, importedMime, kid, kids, num, parseXml, path, textOf } from '../xml';
+import { attr, relId, bytesToBase64, descendants, fromEmu, imageDims, importedMime, kid, kids, num, parseXml, path, reportHidden, textOf } from '../xml';
 import { createPresentation, noStroke } from '../../model/defaults';
 import { normalizeParagraph, SOFT_BREAK } from '../../model/text';
 import { hexToRgb, rgbToHex, uid } from '../../model/util';
@@ -365,7 +365,11 @@ function styleRef(node: Element, name: string, ctx: Ctx): string | null | undefi
 }
 
 async function asset(target: string, ctx: Ctx): Promise<string | null> {
-  if (ctx.assetByPath.has(target)) return ctx.assetByPath.get(target)!;
+  const known = ctx.assetByPath.get(target);
+  if (known) {
+    reportHidden(ctx.assets[known].mime, target, ctx.slideNo, ctx.issues);
+    return known;
+  }
   const f = ctx.zip.file(target);
   if (!f) return null;
   const bytes = await f.async('uint8array');
@@ -375,6 +379,7 @@ async function asset(target: string, ctx: Ctx): Promise<string | null> {
   }
   const mime = importedMime(bytes, target, ctx.slideNo, ctx.issues);
   if (!mime) return null;
+  reportHidden(mime, target, ctx.slideNo, ctx.issues);
   const dims = imageDims(bytes) ?? { w: 400, h: 300 };
   const id = uid('asset');
   ctx.assets[id] = { id, mime, data: `data:${mime};base64,${bytesToBase64(bytes)}`, w: dims.w, h: dims.h, name: target.split('/').pop() };

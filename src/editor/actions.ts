@@ -521,8 +521,14 @@ export function present(mode: 'show' | 'presenter', fromStart = false) {
 /* -------------------------------------------------------------- files */
 
 interface Report { title: string; issues: FidelityIssue[] }
-/** Import reports by presentation. The workspace opens a new presentation in a new mount, which then shows its report. */
-export const importReports = new Map<string, Report>();
+/** Reports by presentation that wait until it is open: an import or export can end while another one is. */
+export const waitingReports = new Map<string, Report>();
+export function showWaitingReport(id: string) {
+  const report = waitingReports.get(id);
+  if (!report) return;
+  waitingReports.delete(id);
+  reportIssues(report.title, report.issues);
+}
 let fileHost: { create(doc?: Presentation, report?: Report): Promise<void>; open(id: string): void; library(): void } | undefined;
 export function configureFileHost(host: typeof fileHost) {
   fileHost = host;
@@ -599,6 +605,7 @@ export async function openDocument(id: string) {
   const doc = await adapters().persistence.load(id);
   if (!doc) return ed.toast('That presentation could not be found.', 'error');
   ed.replaceDoc(doc);
+  showWaitingReport(id);
 }
 
 export async function openFile() {
@@ -629,11 +636,14 @@ export async function exportAs(formatId: string) {
   const fmt = FORMATS.find((f) => f.id === formatId);
   if (!fmt?.export) return;
   ed.endEdit();
+  const { id } = ed.doc;
   try {
     const { blob, filename, issues } = await fmt.export(ed.doc);
     download(blob, filename);
-    if (issues.some((i) => i.severity !== 'info')) ed.dialog = { kind: 'report', data: { title: `Exported ${filename}`, issues } };
-    else ed.toast(`Downloaded ${filename}`);
+    if (issues.some((i) => i.severity !== 'info')) {
+      waitingReports.set(id, { title: `Exported ${filename}`, issues });
+      if (ed.doc.id === id) showWaitingReport(id);
+    } else ed.toast(`Downloaded ${filename}`);
   } catch (e) {
     console.error(e);
     ed.toast(`Export failed: ${(e as Error).message}`, 'error');
