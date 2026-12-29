@@ -35,13 +35,13 @@ def packed(value):
     return json.dumps(value, separators=(",", ":")).encode()
 
 
-def together(count, call):
+def together(count, call, refusals=()):
     """Every call ends with an answer: either the result or a refusal that asks to try again."""
     with ThreadPoolExecutor(count) as pool:
         answers = [task.result() for task in [pool.submit(call, number) for number in range(count)]]
     statuses = [status for status, _ in answers]
     print("  ", statuses, flush=True)
-    assert set(statuses) <= {200, 201, 400, 412, 413, 422, 503}, statuses
+    assert set(statuses) <= {200, 201, 400, 412, 413, 422, 503, *refusals}, statuses
     return answers
 
 
@@ -181,7 +181,8 @@ def mixed():
              lambda number: send("decks", dict(operation="save", id=big, requestId=str(uuid4()),
                  parts=[dict(key="slide:first", objects=[dict(id=f"o{number}", value={**shape(f"o{number}"), "x": number})])]), "POST", revision=revision)]
     for first in (100, 200):
-        assert 200 in {status for status, _ in together(20, lambda number: calls[number % 3](first + number))}
+        # A member has at most 8 open exports. More are refused with 409.
+        assert 200 in {status for status, _ in together(20, lambda number: calls[number % 3](first + number), refusals=(409,))}
     ready()
     print("PASS many large requests at the same time leave the service available", flush=True)
 
