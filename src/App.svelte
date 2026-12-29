@@ -261,6 +261,11 @@
       ready = true;
       if (!reloaded) saveShow(id); // The member left that show and opened the presentation again.
       else if (savedShow(id)) ed.presenting = { mode: 'presenter', index: 0, resume: true };
+      const report = A.importReports.get(id);
+      if (report) {
+        A.importReports.delete(id);
+        A.reportIssues(report.title, report.issues);
+      }
       if (writable(role)) void prepareDraft(hostedId, service);
       void synchronize(hostedId, service);
       return;

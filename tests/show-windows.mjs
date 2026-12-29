@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
+import {crc32} from 'node:zlib';
 import {chromium} from 'playwright-core';
 
 const limit = 5000; // the platform's revocation limit, PRD 0002
@@ -63,7 +64,12 @@ const shell = `<main></main><script type="module">
   const open = async () => {
   const [, , organization, application, ...rest] = location.pathname.split('/');
   window.instance = application === '${plugin}' && await mount(document.querySelector('main'), {
-    organization, location:'/' + rest.join('/') + location.search, user:{actorId:'one'}, navigate:() => false,
+    organization, location:'/' + rest.join('/') + location.search, user:{actorId:'one'},
+    // The Shell changes the address and mounts the application again in the same page. Most cases stay where they are.
+    navigate(path) {
+      if (window.follows) void window.enter(['', 'apps', organization, application].join('/') + path);
+      return !!window.follows;
+    },
     async request(path, options) {
       const answer = await Promise.race([window.service(path, options?.method ?? 'GET', options?.body ?? null), stopped]);
       if (answer?.refused) throw Object.assign(new Error('refused'), {status:answer.refused});
@@ -99,6 +105,31 @@ async function member(service) {
     };
   });
   return context;
+}
+/** An OpenDocument presentation with one slide, whose picture is not in the file. */
+function lossyFile() {
+  const name = Buffer.from('content.xml');
+  const urn = 'urn:oasis:names:tc:opendocument:xmlns:';
+  const data = Buffer.from(`<office:document-content xmlns:office="${urn}office:1.0" xmlns:draw="${urn}drawing:1.0"
+    xmlns:svg="${urn}svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:presentation><draw:page draw:name="One">
+    <draw:frame svg:x="1cm" svg:y="1cm" svg:width="5cm" svg:height="5cm"><draw:image xlink:href="Pictures/missing.png"/></draw:frame>
+    </draw:page></office:presentation></office:body></office:document-content>`);
+  // One stored entry: the fields that the local header and the directory share, then the directory and its end.
+  const shared = Buffer.alloc(26);
+  shared.writeUInt16LE(20, 0);
+  shared.writeUInt32LE(crc32(data), 10);
+  shared.writeUInt32LE(data.length, 14);
+  shared.writeUInt32LE(data.length, 18);
+  shared.writeUInt16LE(name.length, 22);
+  const local = Buffer.concat([Buffer.from('PK\x03\x04'), shared, name, data]);
+  const directory = Buffer.concat([Buffer.from('PK\x01\x02\x14\0'), shared, Buffer.alloc(14), name]);
+  const end = Buffer.alloc(22);
+  end.write('PK\x05\x06');
+  end.writeUInt16LE(1, 8);
+  end.writeUInt16LE(1, 10);
+  end.writeUInt32LE(directory.length, 12);
+  end.writeUInt32LE(local.length, 16);
+  return {name:'report.odp', mimeType:'application/vnd.oasis.opendocument.presentation', buffer:Buffer.concat([local, directory, end])};
 }
 const address = id => `${origin}/apps/example/${plugin}/presentation/${id}`;
 const shape = (id, text) => ({id, x:100, y:100, w:300, h:80, rotation:0, opacity:1, type:'shape', shape:'rect', fill:'#1a73e8',
@@ -504,6 +535,48 @@ const cases = {
     await page.goto(address(service.id));
     await page.getByRole('alert').getByText('made with a newer version of Presentations').waitFor({timeout:limit});
     assert.deepEqual(service.writes, []);
+  },
+  async 'S22 an import shows its report in the new presentation, once'() {
+    const service = await presentation();
+    const first = service.id;
+    const page = await (await member(service)).newPage();
+    await page.addInitScript(() => { window.follows = true; });
+    await page.goto(address(first));
+    const report = page.getByRole('dialog', {name:'Imported report.odp'});
+    const load = async () => {
+      const before = service.id;
+      await page.locator('[data-testid=app][data-ready=true]').waitFor();
+      const chooser = page.waitForEvent('filechooser');
+      await page.keyboard.press('Control+o');
+      await (await chooser).setFiles(lossyFile());
+      await page.waitForURL(url => url.pathname.includes('/presentation/') && !url.pathname.endsWith(before), {timeout:limit});
+      await report.waitFor({timeout:limit});
+    };
+    await load();
+    assert.equal(page.url(), address(service.id));
+    assert.equal(await report.getAttribute('aria-modal'), 'true');
+    await report.getByRole('row', {name:/Lost Linked image .*missing\.png.* Slide 1/}).waitFor({timeout:1000});
+    // The keyboard starts on the button at the end, stays in the report and goes to the slide after it.
+    const focused = () => page.evaluate(() => document.activeElement.closest('[role=dialog]') ? document.activeElement.textContent.trim() || document.activeElement.ariaLabel
+      : document.activeElement.dataset.testid);
+    await eventually(async () => assert.equal(await focused(), 'Close'), 'the report has the focus');
+    for (const key of ['Tab', 'Tab', 'Shift+Tab', 'Shift+Tab']) {
+      await page.keyboard.press(key);
+      assert.equal(await focused(), 'Close', key);
+    }
+    await page.keyboard.press('Escape');
+    await report.waitFor({state:'detached'});
+    await eventually(async () => assert.equal(await focused(), 'canvas'), 'the slide has the focus');
+    const again = async () => {
+      await page.evaluate(path => window.enter(path), new URL(address(service.id)).pathname);
+      await page.locator('[data-testid=app][data-ready=true]').waitFor();
+      await page.waitForTimeout(300);
+      assert.equal(await page.getByRole('dialog').count(), 0);
+    };
+    await again();
+    // A member who leaves without closing the report does not get it in another presentation.
+    await load();
+    await again();
   },
 };
 let failed = 0;

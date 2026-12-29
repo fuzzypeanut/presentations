@@ -13,7 +13,9 @@ severities:
 - **Note**: for information only.
 
 Issues are counted per feature and slide. The app shows them in the *File
-fidelity report* dialog whenever something other than notes was found.
+fidelity report* dialog: after an import whenever something was found, after an
+export whenever something other than notes was found. The installed application
+opens an imported file as a new presentation and shows the report there.
 
 ## Independent compatibility checks
 
@@ -57,7 +59,7 @@ Google Slides remain unverified.
 - **Geometry:** custom geometry (freeforms), unsupported preset shapes (shown as rectangles) and curved connectors (shown as straight lines).
 - **Embedded content:** SmartArt, embedded OLE objects, media (audio and video), ink and comments.
 - **Tables and charts:** merged cells, table styles (the colours are not applied), and combo or unsupported chart types.
-- **Other:** animation effects outside immediate on-click appearances, distinct per-master palettes and fonts, group rotations, and linked or unsupported image formats.
+- **Other:** animation effects outside immediate on-click appearances, distinct per-master palettes and fonts, group rotations, linked images, unsupported image formats and image files without content (left out).
 
 **Reported on export:**
 
@@ -85,7 +87,7 @@ Google Slides remain unverified.
 
 **Reported on import:**
 
-- Gradient fills, freeform geometry, unsupported embedded objects and chart types, linked images, unsupported image formats and animations.
+- Gradient fills, freeform geometry, unsupported embedded objects and chart types, linked images, unsupported image formats, image files without content (left out) and animations.
 
 ## PDF
 
@@ -119,7 +121,7 @@ release keeps them unchanged through editing, saving and export to this format:
   show is left out. The report of a PPTX, ODP or PDF export lists both.
 - Embedded files of unknown kinds are kept while anything refers to them. They
   are never shown. Assets that are web addresses are removed, as before, and so
-  are images without content, which older imports of PPTX and ODP could store.
+  are images without content, which earlier imports of PPTX and ODP stored.
 - Unknown objects and files are never rendered, and nothing in unknown content
   is fetched. Unknown fields of a text do reach the page: the editor keeps them,
   escaped, in the `data-r` attribute of the text, and only reads them back.
