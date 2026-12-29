@@ -9,6 +9,7 @@ import { exportPptx } from '../src/io/pptx/export';
 import { importPptx } from '../src/io/pptx/import';
 import { exportOdp } from '../src/io/odp/export';
 import { importOdp } from '../src/io/odp/import';
+import { createImage, createPresentation } from '../src/model/defaults';
 import { arrangementDeck, businessDeck, chartsDeck, imageDeck, mastersDeck } from '../src/samples';
 import { plainText } from '../src/model/text';
 import type { Presentation, ShapeElement, SlideElement } from '../src/model/types';
@@ -181,6 +182,28 @@ it('keeps PPTX layouts attached to their own masters', async () => {
     name: 'Technical master', background: { color: '#182436' },
   });
 });
+
+it.each([['PPTX', exportPptx, importPptx, 'ppt/media/image1.png'], ['ODP', exportOdp, importOdp, 'Pictures/img1.png']] as const)(
+  'leaves out image files without content of a %s file and reports them', async (_, write, read, path) => {
+    const doc = createPresentation();
+    const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2xsAAAAASUVORK5CYII=';
+    for (const id of ['empty', 'whole']) doc.assets[id] = { id, mime: 'image/png', data, w: 1, h: 1 };
+    doc.slides[0].background = { color: '#ffffff', image: 'empty' };
+    doc.slides[0].elements = [createImage('empty', 0, 0, 10, 10), createImage('whole', 20, 0, 10, 10)];
+    const zip = await JSZip.loadAsync((await write(doc)).data);
+    expect((await zip.file(path)!.async('uint8array')).length).toBeGreaterThan(0);
+    const whole = await read(await zip.generateAsync({ type: 'uint8array' }));
+    expect([whole.doc.slides[0].elements.length, !!whole.doc.slides[0].background?.image, whole.issues.some((issue) => issue.feature === 'Empty image')])
+      .toEqual([2, true, false]);
+
+    zip.file(path, new Uint8Array());
+    const { doc: imported, issues } = await read(await zip.generateAsync({ type: 'uint8array' }));
+    expect(Object.values(imported.assets).map((asset) => asset.data)).toEqual([data]);
+    expect(imported.slides[0].elements).toMatchObject([{ type: 'image', assetId: Object.keys(imported.assets)[0] }]);
+    expect(imported.slides[0].background?.image).toBeUndefined();
+    const reported = { severity: 'loss', feature: 'Empty image', detail: `${path.split('/').pop()} has no content and was left out.`, slide: 1, count: 2 };
+    expect(issues.filter((issue) => issue.feature === 'Empty image')).toEqual([reported]);
+  });
 
 it('embeds a chart workbook with labels as text and linked series values', async () => {
   const doc = chartsDeck();

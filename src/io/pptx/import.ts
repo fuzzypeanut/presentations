@@ -369,6 +369,10 @@ async function asset(target: string, ctx: Ctx): Promise<string | null> {
   const f = ctx.zip.file(target);
   if (!f) return null;
   const bytes = await f.async('uint8array');
+  if (!bytes.length) {
+    ctx.issues.push({ severity: 'loss', feature: 'Empty image', detail: `${target.split('/').pop()} has no content and was left out.`, slide: ctx.slideNo });
+    return null;
+  }
   const mime = mimeFromName(target);
   if (mime === 'image/x-emf' || mime === 'image/x-wmf' || mime === 'image/tiff') {
     ctx.issues.push({ severity: 'loss', feature: 'Image format', detail: `${target.split('/').pop()} (${mime}) cannot be shown in a browser and was left out.`, slide: ctx.slideNo });

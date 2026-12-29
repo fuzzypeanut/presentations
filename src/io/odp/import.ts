@@ -246,6 +246,10 @@ async function picture(href: string, ctx: Ctx): Promise<string | null> {
     return null;
   }
   const bytes = await f.async('uint8array');
+  if (!bytes.length) {
+    ctx.issues.push({ severity: 'loss', feature: 'Empty image', detail: `${href.split('/').pop()} has no content and was left out.`, slide: ctx.slideNo });
+    return null;
+  }
   let mime = mimeFromName(href);
   if (mime === 'application/octet-stream') mime = bytes[0] === 0x89 ? 'image/png' : bytes[0] === 0xff ? 'image/jpeg' : 'image/png';
   if (/emf|wmf|tiff/.test(mime)) {
