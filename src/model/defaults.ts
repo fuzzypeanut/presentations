@@ -3,6 +3,7 @@ import type {
   ShapeElement, ShapeKind, Slide, SlideElement, Stroke, TableCell, TableElement, TextBody, Theme,
 } from './types';
 import { THEMES } from './themes';
+import { isUnknown } from './unknown';
 import { uid } from './util';
 
 export const SLIDE_SIZES: { id: string; label: string; w: number; h: number }[] = [
@@ -169,7 +170,7 @@ export function slideFromLayout(layout: Layout): Slide {
     id: uid('slide'),
     layoutId: layout.id,
     elements: layout.elements
-      .filter((e) => e.placeholder)
+      .filter((e) => e.placeholder && !isUnknown(e))
       .map((e) => ({ ...structuredCloneSafe(e), id: uid('el') })),
     background: null,
     notes: '',

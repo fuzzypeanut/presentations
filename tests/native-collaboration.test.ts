@@ -135,6 +135,45 @@ describe('hosted collaboration', () => {
     expect(stored.slides[1].elements.some((element: any) => element.name === 'Ana')).toBe(true);
   });
 
+  it('keeps content of a later release while both releases change one slide', async () => {
+    const { server, id, ana, ben } = await shared();
+    // A later release stored an object, fields and an asset that this one does not know.
+    const key = 'slide:' + server.at('meta').slideIds[0];
+    const clip = { id: 'clip', type: 'video', source: { assetId: 'movie' } };
+    const slide = copy(server.at(key));
+    server.revision++;
+    server.put(key, { ...slide, audio: 'song', elements: [clip, ...slide.elements] });
+    server.put('meta', { ...server.at('meta'), sections: [1], assetIds: ['movie'] });
+    server.put('asset:movie', { id: 'movie', mime: 'video/mp4', chunks: 1 });
+    server.put('chunk:movie:0', 'data:video/mp4;base64,AAAA');
+    const [mine, theirs] = [await ana.load(id), await ben.load(id)];
+    expect([ana.unreadable(id), 'slideIds' in mine, server.revision]).toEqual([false, false, 2]);
+
+    // The later release changes its object while this one changes another object, and then the list of objects.
+    const changed = { ...clip, source: { assetId: 'movie', start: 3 } };
+    server.beforeSave = () => {
+      server.beforeSave = undefined;
+      server.revision++;
+      server.put(key, { ...server.at(key), elements: [changed, ...slide.elements] });
+    };
+    await ana.save(rename(mine, 0, 1, 'Ana'));
+    expect(server.at(key)).toMatchObject({ audio: 'song', elements: [changed, { name: 'Ana' }, {}] });
+    const added = copy(theirs);
+    added.slides[0].notes = 'Ben';
+    added.slides[0].elements.push({ ...copy(added.slides[0].elements[1]), id: 'added' } as any);
+    added.title = 'Renamed';
+    await ben.save(added);
+    expect(server.at(key)).toMatchObject({ audio: 'song', notes: 'Ben', elements: [changed, { name: 'Ana' }, {}, { id: 'added' }] });
+    expect(server.at(key).elements[0]).toEqual(changed);
+    expect(server.at('meta')).toMatchObject({ title: 'Renamed', sections: [1], assetIds: ['movie'] });
+
+    // A version that this release cannot read is refused, and nothing is written.
+    server.put('meta', { ...server.at('meta'), schema: 2 });
+    const saves = server.saves;
+    await expect(ana.load(id)).rejects.toThrow('newer version');
+    expect(server.saves).toBe(saves);
+  });
+
   it('keeps its own save when an update from before that save arrives after it', async () => {
     const { server, id, ana, ben, mine, theirs } = await shared();
     await ben.save(rename(theirs, 0, 1, 'Ben'));

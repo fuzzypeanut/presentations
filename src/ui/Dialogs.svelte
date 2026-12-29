@@ -54,7 +54,7 @@
 
   /* -------------------------------------------------------- chart data */
   let chartCats = $state<string[]>([]);
-  let chartSeries = $state<{ name: string; color: string; values: string[] }[]>([]);
+  let chartSeries = $state<{ name: string; color: string; values: string[]; rest?: object }[]>([]);
   const chartEl = $derived(d?.kind === 'chartData' ? (ed.elements.find((e) => e.id === d.data?.id) as ChartElement | undefined) : undefined);
 
   let lastKind: string | null = null;
@@ -85,7 +85,7 @@
       const c = ed.elements.find((e) => e.id === d.data?.id) as ChartElement | undefined;
       if (c) {
         chartCats = [...c.categories];
-        chartSeries = c.series.map((s) => ({ name: s.name, color: s.color, values: c.categories.map((_, i) => String(s.values[i] ?? '')) }));
+        chartSeries = c.series.map(({ name, color, values, ...rest }) => ({ name, color, values: c.categories.map((_, i) => String(values[i] ?? '')), rest }));
       }
     } else if (k === 'image-url') {
       url = '';
@@ -142,7 +142,7 @@
     const c = chartEl;
     if (!c) return close();
     const cats = chartCats.map((x, i) => x.trim() || `Item ${i + 1}`);
-    const series = chartSeries.map((s, i) => ({ name: s.name.trim() || `Series ${i + 1}`, color: s.color, values: cats.map((_, j) => {
+    const series = chartSeries.map((s, i) => ({ ...s.rest, name: s.name.trim() || `Series ${i + 1}`, color: s.color, values: cats.map((_, j) => {
       const n = parseFloat(String(s.values[j] ?? '').replace(/,/g, ''));
       return Number.isFinite(n) ? n : 0;
     }) }));

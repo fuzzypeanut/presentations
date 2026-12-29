@@ -192,7 +192,15 @@ export interface ChartElement extends ElementBase {
   fontSize: number;
 }
 
-export type SlideElement = ShapeElement | ImageElement | LineElement | TableElement | ChartElement;
+/**
+ * An object that this release cannot read. Its real `type` is any other string, and any other field can be missing or
+ * of another form. Find it with `isUnknown` (unknown.ts), and never change it.
+ */
+export interface UnknownElement extends ElementBase {
+  type: 'unknown';
+}
+
+export type SlideElement = ShapeElement | ImageElement | LineElement | TableElement | ChartElement | UnknownElement;
 export type ElementType = SlideElement['type'];
 
 export interface Background {

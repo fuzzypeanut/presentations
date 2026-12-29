@@ -54,7 +54,7 @@ export function hiddenAfter(slide: Pick<Slide, 'animations' | 'elements'>, steps
   for (const [id, eff] of firstEffect) if (isEntrance(eff)) hidden.add(id);
   steps.slice(0, stepsDone).forEach((st) => st.items.forEach((it) => {
     if (isEntrance(it.anim.effect)) hidden.delete(it.anim.elementId);
-    else hidden.add(it.anim.elementId);
+    else if (it.anim.effect === 'fadeOut') hidden.add(it.anim.elementId);
   }));
   return hidden;
 }
@@ -80,6 +80,8 @@ export function effectKeyframes(a: Pick<Animation, 'effect' | 'direction'>): Key
       return [{ transform: 'rotate(-360deg) scale(0.3)', opacity: 0 }, { transform: 'none', opacity: 1 }];
     case 'fadeOut':
       return [{ opacity: 1 }, { opacity: 0 }];
+    default: // An effect of a later release: the object stays as it is.
+      return [{ opacity: 1 }, { opacity: 1 }];
   }
 }
 

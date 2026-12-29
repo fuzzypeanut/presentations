@@ -403,7 +403,7 @@ const cases = {
     }
     assert.deepEqual(service.writes, []);
   },
-  async 'S17 a presentation with an object that cannot be read opens for viewing only'() {
+  async 'S17 a presentation with an object that cannot be kept opens for viewing only'() {
     const service = await presentation();
     const page = await (await member(service)).newPage();
     const message = page.getByRole('alert').getByText('This presentation has objects that could not be read.');
@@ -413,7 +413,7 @@ const cases = {
     assert.deepEqual([await message.count(), await editable()], [0, true]);
     // Another member's editor adds the object while this one is open.
     const slide = service.value('slide:two');
-    const changed = {...slide, elements:[...slide.elements, {id:'clip', type:'video', x:0, y:0, w:10, h:10}]};
+    const changed = {...slide, elements:[...slide.elements, {type:'video', x:0, y:0, w:10, h:10}]};
     service.set({'slide:two':changed});
     await message.waitFor({timeout:limit});
     assert.equal(await editable(), false);
@@ -436,7 +436,7 @@ const cases = {
     await page.waitForTimeout(500);
     await page.evaluate(() => window.leave());
     const slide = service.value('slide:two');
-    service.set({'slide:two':{...slide, elements:[...slide.elements, {id:'clip', type:'video', x:0, y:0, w:10, h:10}]}});
+    service.set({'slide:two':{...slide, elements:[...slide.elements, {type:'video', x:0, y:0, w:10, h:10}]}});
     service.status = 0;
     await page.reload();
     await page.getByText('Unsaved changes were found in this browser.').waitFor({timeout:limit});
@@ -474,6 +474,36 @@ const cases = {
       await page.locator(search ? '[data-testid=show-slide]' : '[data-testid=app][data-ready=true]').waitFor({timeout:2000});
       assert.equal(await page.getByRole('button', {name:'Try again'}).count(), 0);
     }
+  },
+  async 'S20 an object of a later release is kept while the slide changes, and does not stop the show'() {
+    const service = await presentation();
+    const clip = {id:'clip', type:'video', caption:'<b>later</b>', poster:'https://fixture.test/poster.png'};
+    const slide = service.value('slide:one');
+    service.set({'slide:one':{...slide, audio:'later', elements:[clip, ...slide.elements]}});
+    const context = await member(service);
+    const page = await context.newPage();
+    const outside = [];
+    page.on('request', request => { if (request.url().includes('poster')) outside.push(request.url()); });
+    await page.goto(address(service.id));
+    await page.getByTestId('slide-host').getByRole('img', {name:/cannot show or change this object/}).waitFor({timeout:limit});
+    // Another object on the slide needs the whole slide to be stored.
+    await page.getByTestId('canvas').click({position:{x:5, y:5}});
+    await page.keyboard.press('Control+a');
+    await page.keyboard.press('Control+d');
+    await eventually(() => assert.equal(service.value('slide:one').elements.length, 2 * slide.elements.length + 1), 'the change is stored');
+    assert.deepEqual([service.value('slide:one').elements[0], service.value('slide:one').audio], [clip, 'later']);
+    await present(page);
+    const audience = await openAudience(page);
+    assert.equal(await audience.getByText(/cannot show or change/).count(), 0);
+    assert.deepEqual(outside, []);
+  },
+  async 'S21 a presentation of a newer version is refused with a message and is not changed'() {
+    const service = await presentation();
+    service.set({meta:{...service.value('meta'), schema:2}});
+    const page = await (await member(service)).newPage();
+    await page.goto(address(service.id));
+    await page.getByRole('alert').getByText('made with a newer version of Presentations').waitFor({timeout:limit});
+    assert.deepEqual(service.writes, []);
   },
 };
 let failed = 0;

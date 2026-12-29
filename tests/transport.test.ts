@@ -104,7 +104,8 @@ it('waits while a proxy answers for the service as a presentation opens', async 
   expect((await loaded).id).toBe(id);
 });
 
-const video = { id: 'clip', type: 'video', x: 0, y: 0, w: 10, h: 10 };
+/** Without an id an object cannot be kept. */
+const video = { type: 'video', x: 0, y: 0, w: 10, h: 10 };
 
 it('never writes a slide that holds an object it cannot read', async () => {
   const { service, client, id, slide } = await opened();

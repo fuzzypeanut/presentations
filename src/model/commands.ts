@@ -11,6 +11,7 @@ import type {
 import { connectionSite, elementBounds, lineFromEnds, unionRect } from './geometry';
 import { slideFromLayout, structuredCloneSafe, tableCell } from './defaults';
 import { applyParagraphProps, applyRunStyle, clearFormatting, isEmptyBody } from './text';
+import { isUnknown } from './unknown';
 import { uid } from './util';
 
 export type Recipe = (d: Presentation) => void;
@@ -35,10 +36,13 @@ export function layoutFor(d: Presentation, slide: Slide): Layout {
   return d.layouts.find((l) => l.id === slide.layoutId) ?? d.layouts[0];
 }
 
-/** Ids expanded so selecting one group member selects the whole group. */
+/**
+ * Ids expanded so selecting one group member selects the whole group. An unknown object is never selected, so no command
+ * for the selection changes it.
+ */
 export function expandGroups(elements: readonly SlideElement[], ids: readonly string[]): string[] {
   const groups = new Set(elements.filter((e) => ids.includes(e.id) && e.groupId).map((e) => e.groupId));
-  return elements.filter((e) => ids.includes(e.id) || (e.groupId && groups.has(e.groupId))).map((e) => e.id);
+  return elements.filter((e) => !isUnknown(e) && (ids.includes(e.id) || (e.groupId && groups.has(e.groupId)))).map((e) => e.id);
 }
 
 /* --------------------------------------------------------------- slides */
@@ -64,6 +68,8 @@ export function insertSlides(slides: Slide[], index: number, newIds?: string[]):
 export function cloneSlide(s: Slide, newId?: string): Slide {
   const copy = structuredCloneSafe(s);
   copy.id = newId ?? uid('slide');
+  // An unknown object can refer to others by id. Ids are unique within a slide only, so the copy can keep them all.
+  if (copy.elements.some(isUnknown)) return copy;
   const map = remapElements(copy.elements);
   copy.animations = copy.animations.filter((a) => map.has(a.elementId)).map((a) => ({ ...a, id: uid('anim'), elementId: map.get(a.elementId)! }));
   return copy;
@@ -177,9 +183,9 @@ export function applyLayout(slideIds: string[], layoutId: string): Recipe {
     for (const s of d.slides) {
       if (!slideIds.includes(s.id)) continue;
       s.layoutId = layoutId;
-      const existing = s.elements.filter((e) => e.placeholder);
+      const existing = s.elements.filter((e) => e.placeholder && !isUnknown(e));
       const used = new Set<string>();
-      for (const lp of layout.elements.filter((e) => e.placeholder)) {
+      for (const lp of layout.elements.filter((e) => e.placeholder && !isUnknown(e))) {
         const match = existing.find((e) => !used.has(e.id) && e.placeholder === lp.placeholder)
           ?? existing.find((e) => !used.has(e.id) && (e.placeholder === 'body' || e.placeholder === 'subtitle') && (lp.placeholder === 'body' || lp.placeholder === 'subtitle'));
         if (match) {
@@ -207,10 +213,11 @@ export function setSlideSize(w: number, h: number, scaleContent = true): Recipe 
   return (d) => {
     const sx = w / d.size.w;
     const sy = h / d.size.h;
-    d.size = { w, h };
+    Object.assign(d.size, { w, h });
     if (!scaleContent) return;
     const scale = (els: SlideElement[]) => {
       for (const e of els) {
+        if (isUnknown(e)) continue;
         e.x *= sx;
         e.w *= sx;
         e.y *= sy;
@@ -249,7 +256,7 @@ export function addLayout(masterId: string, name: string, copyFrom?: string, new
     const layout: Layout = src
       ? { ...structuredCloneSafe(src), id: newId ?? uid('layout'), name, masterId }
       : { id: newId ?? uid('layout'), name, masterId, elements: [] };
-    if (src) remapElements(layout.elements);
+    if (src && !layout.elements.some(isUnknown)) remapElements(layout.elements);
     d.layouts.push(layout);
   };
 }
@@ -286,9 +293,10 @@ export function pasteElements(ref: ContainerRef, els: SlideElement[], offset: nu
     const copies = structuredCloneSafe(els);
     remapElements(copies);
     for (const c of copies) {
+      out.push(c.id);
+      if (isUnknown(c)) continue;
       c.x += offset;
       c.y += offset;
-      out.push(c.id);
     }
     containerElements(d, ref).push(...copies);
   };
@@ -614,7 +622,7 @@ export function moveAnimation(slideId: string, animId: string, delta: number): R
 
 export function setGuides(x: number[], y: number[]): Recipe {
   return (d) => {
-    d.guides = { x: [...x], y: [...y] };
+    Object.assign(d.guides, { x: [...x], y: [...y] });
   };
 }
 
@@ -643,13 +651,13 @@ function refreshList(list: SlideElement[]) {
     let b = b0;
     if (c.start) {
       const t = byId.get(c.start.elementId);
-      if (t) a = connectionSite(t, c.start.site);
-      else c.start = null;
+      if (!t) c.start = null;
+      else if (!isUnknown(t)) a = connectionSite(t, c.start.site);
     }
     if (c.end) {
       const t = byId.get(c.end.elementId);
-      if (t) b = connectionSite(t, c.end.site);
-      else c.end = null;
+      if (!t) c.end = null;
+      else if (!isUnknown(t)) b = connectionSite(t, c.end.site);
     }
     if (a !== a0 || b !== b0) {
       const g = lineFromEnds(a, b);

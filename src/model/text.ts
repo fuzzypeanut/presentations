@@ -10,14 +10,19 @@ export const SOFT_BREAK = '\u000b';
 
 const STYLE_KEYS: (keyof RunStyle)[] = ['bold', 'italic', 'underline', 'strike', 'color', 'highlight', 'size', 'font', 'baseline', 'link'];
 
+/** Fields of a run that this release does not know. They stay with its text. */
+function unknownFields(r: RunStyle): object {
+  return Object.fromEntries(Object.entries(r).filter(([k]) => k !== 'text' && !STYLE_KEYS.includes(k as keyof RunStyle)));
+}
+
 export function runStyle(r: RunStyle): RunStyle {
   const s: RunStyle = {};
   for (const k of STYLE_KEYS) if (r[k] !== undefined && r[k] !== null && r[k] !== false) (s as any)[k] = r[k];
-  return s;
+  return Object.assign(s, unknownFields(r));
 }
 
 function sameStyle(a: RunStyle, b: RunStyle): boolean {
-  return STYLE_KEYS.every((k) => (a[k] ?? false) === (b[k] ?? false));
+  return STYLE_KEYS.every((k) => (a[k] ?? false) === (b[k] ?? false)) && JSON.stringify(unknownFields(a)) === JSON.stringify(unknownFields(b));
 }
 
 export function paraText(p: Paragraph): string {

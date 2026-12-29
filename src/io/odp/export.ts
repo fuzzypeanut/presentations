@@ -12,6 +12,7 @@ import { dataUrlToBytes, esc, extFromMime } from '../xml';
 import { shapePath, lineEnds, elbowPoints } from '../../model/geometry';
 import { resolveColor, resolveFont } from '../../model/util';
 import { SOFT_BREAK } from '../../model/text';
+import { withoutUnknown } from '../../model/unknown';
 
 const NS = [
   'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"',
@@ -318,6 +319,8 @@ function elementXml(e: SlideElement, ctx: Ctx, idOf: Map<string, string>): strin
       return tableXml(e, ctx, id);
     case 'chart':
       return chartXml(e, ctx, id);
+    default:
+      return '';
   }
 }
 
@@ -367,10 +370,10 @@ function bgProps(bg: Background | null | undefined, ctx: Ctx): string {
   return ` draw:fill="solid" draw:fill-color="${color(bg.color, ctx, '#ffffff')}"`;
 }
 
-export async function exportOdp(doc: Presentation): Promise<{ data: Uint8Array; issues: FidelityIssue[] }> {
+export async function exportOdp(source: Presentation): Promise<{ data: Uint8Array; issues: FidelityIssue[] }> {
+  const { doc, issues } = withoutUnknown(source);
   const zip = new JSZip();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.presentation', { compression: 'STORE' });
-  const issues: FidelityIssue[] = [];
   const cellStyles = new Styles('table-cell', 'ce');
   const rowStyles = new Styles('table-row', 'ro');
   const ctx: Ctx = {
@@ -400,7 +403,7 @@ export async function exportOdp(doc: Presentation): Promise<{ data: Uint8Array; 
   let animated = 0;
   const pages = doc.slides.map((s, i) => {
     ctx.slideNo = i + 1;
-    const t = s.transition.type !== 'none' ? ` presentation:transition-type="manual" presentation:transition-speed="${s.transition.duration <= 400 ? 'fast' : s.transition.duration <= 800 ? 'medium' : 'slow'}" smil:dur="${s.transition.duration / 1000}s" ${TRANS[s.transition.type]}` : '';
+    const t = s.transition.type !== 'none' ? ` presentation:transition-type="manual" presentation:transition-speed="${s.transition.duration <= 400 ? 'fast' : s.transition.duration <= 800 ? 'medium' : 'slow'}" smil:dur="${s.transition.duration / 1000}s" ${TRANS[s.transition.type] ?? ''}` : '';
     const dp = ctx.page.get(`<style:drawing-page-properties${s.background ? bgProps(s.background, ctx) : ''} presentation:visibility="${s.hidden ? 'hidden' : 'visible'}" presentation:background-visible="true" presentation:background-objects-visible="true"${t}/>`);
     animated += s.animations.length;
     const ids = objectIds(s.elements, `s${i + 1}`);

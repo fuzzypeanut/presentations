@@ -8,11 +8,13 @@ import type {
   ArrowKind, Background, ChartElement, ColorRef, DashKind, ImageElement, Layout, LineElement, Paragraph, Presentation,
   RunStyle, ShapeElement, Slide, SlideElement, TableElement, TextBody, TransitionKind,
 } from '../../model/types';
+import { SHAPE_KINDS } from '../../model/types';
 import type { FidelityIssue } from '../../adapters/interfaces';
 import { dataUrlToBytes, esc, extFromMime, toEmu } from '../xml';
 import { pieColor } from '../../model/chart';
 import { resolveColor } from '../../model/util';
 import { SOFT_BREAK } from '../../model/text';
+import { withoutUnknown } from '../../model/unknown';
 
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -192,7 +194,7 @@ function phXml(e: SlideElement, phIndex: Map<string, number>): string {
 function shapeXml(e: ShapeElement, ctx: Ctx, ph: Map<string, number>): string {
   const op = e.opacity ?? 1;
   return `<p:sp><p:nvSpPr>${cNvPr(e, ctx, e.textBox ? 'TextBox' : 'Shape')}<p:cNvSpPr${e.textBox ? ' txBox="1"' : ''}/>${phXml(e, ph)}</p:nvSpPr>` +
-    `<p:spPr>${xfrm(e)}<a:prstGeom prst="${e.shape}"><a:avLst/></a:prstGeom>${solid(e.fill, op)}${lnXml(e.stroke.color, e.stroke.width, e.stroke.dash, op)}</p:spPr>` +
+    `<p:spPr>${xfrm(e)}<a:prstGeom prst="${SHAPE_KINDS.includes(e.shape) ? e.shape : 'rect'}"><a:avLst/></a:prstGeom>${solid(e.fill, op)}${lnXml(e.stroke.color, e.stroke.width, e.stroke.dash, op)}</p:spPr>` +
     `<p:txBody>${bodyPr(e.text)}<a:lstStyle/>${paragraphsXml(e.text, ctx, op)}</p:txBody></p:sp>`;
 }
 
@@ -363,6 +365,8 @@ async function elementXml(e: SlideElement, ctx: Ctx, ph: Map<string, number>, co
       return tableXml(e, ctx);
     case 'chart':
       return chartXml(e, ctx);
+    default:
+      return '';
   }
 }
 
@@ -440,7 +444,7 @@ function transitionXml(t: Slide['transition']): string {
   const inner: Record<Exclude<TransitionKind, 'none'>, string> = {
     fade: '<p:fade/>', slide: '<p:cover dir="l"/>', push: '<p:push dir="l"/>', wipe: '<p:wipe dir="r"/>', zoom: '<p:zoom/>', cover: '<p:cover dir="u"/>',
   };
-  return `<p:transition spd="${spd}">${inner[t.type]}</p:transition>`;
+  return `<p:transition spd="${spd}">${inner[t.type] ?? ''}</p:transition>`;
 }
 
 function themeXml(doc: Presentation, name = doc.theme.name): string {
@@ -468,9 +472,9 @@ export interface PptxOptions {
   convertImage?: ImageConverter;
 }
 
-export async function exportPptx(doc: Presentation, opts: PptxOptions = {}): Promise<{ data: Uint8Array; issues: FidelityIssue[] }> {
+export async function exportPptx(source: Presentation, opts: PptxOptions = {}): Promise<{ data: Uint8Array; issues: FidelityIssue[] }> {
+  const { doc, issues } = withoutUnknown(source);
   const zip = new JSZip();
-  const issues: FidelityIssue[] = [];
   const media = new Map<string, string>();
   const charts = { n: 0 };
   const ct: string[] = [];

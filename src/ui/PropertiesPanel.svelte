@@ -9,6 +9,7 @@
   import { unionRect, elementBounds } from '../model/geometry';
   import type { AnimationEffect, AnimationTrigger, Animation, SlideElement, TransitionKind, TextBody, ShapeKind } from '../model/types';
   import { SHAPE_KINDS } from '../model/types';
+  import { isUnknown } from '../model/unknown';
   import NumField from './NumField.svelte';
   import ColorPicker from './ColorPicker.svelte';
   import Icon from './Icon.svelte';
@@ -87,6 +88,7 @@
   const elName = (id: string) => {
     const el = slide?.elements.find((e) => e.id === id);
     if (!el) return 'Missing object';
+    if (isUnknown(el)) return 'Unknown object';
     if (el.name) return el.name;
     if (el.type === 'shape') {
       const t = el.text.paragraphs.map((p) => p.runs.map((r) => r.text).join('')).join(' ').trim();
@@ -422,7 +424,7 @@
             {#each anims as a, i (a.id)}
               <li class:selected={ed.selection.includes(a.elementId)}>
                 <div class="anim-head">
-                  <button class="link-btn" onclick={() => ed.select([a.elementId])}>{i + 1}. {EFFECT_LABELS[a.effect]} · {elName(a.elementId)}</button>
+                  <button class="link-btn" onclick={() => ed.select([a.elementId])}>{i + 1}. {EFFECT_LABELS[a.effect] ?? 'Unknown effect'} · {elName(a.elementId)}</button>
                   <span class="spacer"></span>
                   <button class="icon-btn sm" title="Move earlier" aria-label="Move earlier" disabled={i === 0} onclick={() => ed.exec('Reorder animation', C.moveAnimation(slide.id, a.id, -1))}><Icon name="up" size={14} /></button>
                   <button class="icon-btn sm" title="Move later" aria-label="Move later" disabled={i === anims.length - 1} onclick={() => ed.exec('Reorder animation', C.moveAnimation(slide.id, a.id, 1))}><Icon name="down" size={14} /></button>

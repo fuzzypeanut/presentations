@@ -8,7 +8,7 @@ import { elementBounds, unionRect } from '../model/geometry';
 import { applyParagraphProps, orderRange } from '../model/text';
 import { isEmbeddedRaster, uid } from '../model/util';
 import { adapters, blobToDataUrl } from '../adapters/local';
-import { deserialize, pruneAssets, serialize } from '../model/serialize';
+import { deserialize, inspect, pruneAssets, serialize } from '../model/serialize';
 import { transient } from '../native/availability';
 import { FORMATS, formatForFile } from '../io/formats';
 import type { FidelityIssue } from '../adapters/interfaces';
@@ -291,7 +291,7 @@ function assetsFor(els: SlideElement[]) {
 export function clipboardPayload(): string | null {
   if (ed.focusArea === 'slides') {
     const slides = ed.doc.slides.filter((s) => ed.selectedSlideIds.includes(s.id));
-    clipboard = { kind: 'slides', slides: structuredCloneSafe(slides), assets: assetsFor(slides.flatMap((s) => s.elements)) };
+    clipboard = { kind: 'slides', slides: structuredCloneSafe(slides), assets: pruneAssets({ ...ed.doc, slides, layouts: [], masters: [] }).assets };
   } else {
     const els = ed.selected;
     if (!els.length) return null;
@@ -316,7 +316,7 @@ export function paste(json?: string | null) {
   let clip = clipboard;
   if (json) {
     try {
-      clip = JSON.parse(json);
+      clip = inspect(JSON.parse(json));
     } catch {
       /* ignore */
     }
@@ -654,6 +654,7 @@ export async function restoreVersion(revId: string) {
   if (!doc) return;
   // Restoring is itself undoable.
   ed.exec('Restore version', (d) => {
+    for (const key of Object.keys(d)) if (!(key in doc)) delete (d as any)[key];
     Object.assign(d, structuredCloneSafe({ ...doc, id: d.id }));
   });
   ed.fixSelection();

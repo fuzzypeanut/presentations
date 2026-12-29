@@ -8,6 +8,7 @@
   import { SAMPLES } from './samples';
   import { createPresentation } from './model/defaults';
   import { uid } from './model/util';
+  import { FormatError } from './model/serialize';
   import type { Presentation } from './model/types';
   import MenuBar from './ui/MenuBar.svelte';
   import Toolbar from './ui/Toolbar.svelte';
@@ -309,7 +310,7 @@
     void boot().catch(failure => {
       if (!active) return;
       console.error(failure);
-      audienceError = hostedId && failure?.status === undefined
+      audienceError = failure instanceof FormatError ? failure.message : hostedId && failure?.status === undefined
         ? 'This presentation could not be read. The stored presentation was not changed.' : 'The presentation could not be opened.';
     });
     if (!hostedId) {

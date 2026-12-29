@@ -92,6 +92,7 @@ Google Slides remain unverified.
 - One page per shown slide. The export reports skipped slides and asks the user to unhide a slide when none can be exported. Text stays selectable, geometry is drawn as vector paths, and pictures are embedded as image objects. Speaker notes are available through Print with speaker notes.
 - Fonts are replaced by the standard PDF fonts (Helvetica, Times, Courier), so line breaks can differ slightly. Characters outside Latin-1 are reported.
 - Transitions and animations are not part of a PDF (reported).
+- Objects that this release cannot read are left out (reported). This applies to PPTX and ODP too.
 
 ## Printing
 
@@ -104,6 +105,24 @@ the browser's print dialog, which can also save as PDF with the original fonts.
 A versioned JSON serialisation of the whole model, including animations and
 images as data URLs. It is lossless; `src/model/serialize.ts` validates and
 normalises it on load.
+
+A later release may add objects and fields without a new file version. This
+release keeps them unchanged through editing, saving and export to this format:
+
+- An unknown object is shown in the editor as a placeholder. It cannot be
+  selected, moved or deleted by itself; deleting its slide deletes it. A new
+  slide size does not move or scale it.
+- A slideshow, a preview and a print leave it out. PPTX, ODP and PDF exports
+  leave it out and list it in the report.
+- Embedded files of unknown kinds are kept while anything refers to them. They
+  are never shown. Assets that are addresses are removed, as before.
+- Unknown content is never rendered or fetched. It may be nested 100 levels
+  deep, with at most 1000 unknown objects on a slide.
+
+A file is refused, and nothing is changed, when its version is newer, or when
+it has an object without an id and type of its own, by which it could be kept.
+A release that changes what existing fields mean must therefore raise the file
+version and `schema`.
 
 ## Not supported (all formats)
 

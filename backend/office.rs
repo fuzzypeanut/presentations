@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 const ASSET_BLOCK: usize = 900_000;
 const CONTRACT_LIMIT: usize = office::MAX_BYTES as usize;
+const NEWER: office::Fault = office::Fault(StatusCode::UNPROCESSABLE_ENTITY, "IMPORT_FAILED",
+    "This file was made with a newer version of Presentations, which this version cannot read.");
 
 impl From<Fault> for office::Fault {
     fn from(error: Fault) -> Self {
@@ -64,8 +66,9 @@ impl office::Provider for App {
         let mut deck = match source {
             Some(data) => {
                 let envelope: Envelope = serde_json::from_slice(data).map_err(|_|office::FAILED)?;
-                if envelope.format != "fuzzypeanut-presentation" || envelope.version != 1 {
-                    return Err(office::FAILED);
+                if envelope.format != "fuzzypeanut-presentation" { return Err(office::FAILED); }
+                if envelope.version != 1 || envelope.presentation["schema"].as_u64().is_some_and(|schema|schema>1) {
+                    return Err(NEWER);
                 }
                 envelope.presentation
             }
@@ -220,6 +223,8 @@ fn safe_palette(theme: &Value) -> bool {
         && ["heading","body"].iter().all(|font|theme["fonts"][font].is_string())
 }
 
+/// Checks everything that this release reads. Unknown fields, objects and embedded files of a later release are kept as they
+/// are. The JSON parser limits their depth, `collection` their number and the callers their size.
 fn validate(deck: &Value) -> Result<(),office::Fault> {
     if deck["schema"] != 1 || !safe_palette(&deck["theme"])
         || !["x","y"].iter().all(|key|collection(&deck["guides"][key]).is_ok_and(|items|items.iter().all(Value::is_number)))
@@ -228,8 +233,11 @@ fn validate(deck: &Value) -> Result<(),office::Fault> {
         return Err(office::FAILED);
     }
     let assets = deck["assets"].as_object().filter(|assets|assets.len()<=1000).ok_or(office::FAILED)?;
+    let mut pictures = HashSet::new();
     for (key,asset) in assets {
-        if identity(asset)? != key || !raster(asset) { return Err(office::FAILED); }
+        if identity(asset)? != key { return Err(office::FAILED); }
+        if raster(asset) { pictures.insert(key.as_str()); }
+        else if !kept(asset) { return Err(office::FAILED); }
     }
     let mut master_ids = HashSet::new();
     let mut layout_ids = HashSet::new();
@@ -244,21 +252,24 @@ fn validate(deck: &Value) -> Result<(),office::Fault> {
                 return Err(office::FAILED);
             }
             if let Some(asset) = item["background"]["image"].as_str() {
-                if !assets.contains_key(asset) { return Err(office::FAILED); }
+                if !pictures.contains(asset) { return Err(office::FAILED); }
             }
             let mut objects = HashSet::new();
             for element in collection(&item["elements"])? {
-                if !objects.insert(identity(element)?) || !["x","y","w","h","rotation","opacity"].iter().all(|key|element[key].is_number()) {
+                if !objects.insert(identity(element)?) { return Err(office::FAILED); }
+                let kind = element["type"].as_str().filter(|kind|!kind.is_empty()).ok_or(office::FAILED)?;
+                if !KINDS.contains(&kind) { continue; }
+                if !["x","y","w","h","rotation","opacity"].iter().all(|key|element[key].is_number()) {
                     return Err(office::FAILED);
                 }
-                match element["type"].as_str() {
-                    Some("shape") if element["stroke"]["width"].is_number() && text_body(&element["text"]) => {}
-                    Some("image") if element["stroke"]["width"].is_number()
-                        && element["assetId"].as_str().is_some_and(|id|assets.contains_key(id)) => {}
-                    Some("line") if element["stroke"]["width"].is_number() => {}
-                    Some("table") if element["borderWidth"].is_number() && collection(&element["colWidths"])?.iter().all(Value::is_number)
+                match kind {
+                    "shape" if element["stroke"]["width"].is_number() && text_body(&element["text"]) => {}
+                    "image" if element["stroke"]["width"].is_number()
+                        && element["assetId"].as_str().is_some_and(|id|pictures.contains(id)) => {}
+                    "line" if element["stroke"]["width"].is_number() => {}
+                    "table" if element["borderWidth"].is_number() && collection(&element["colWidths"])?.iter().all(Value::is_number)
                         && collection(&element["rows"])?.iter().all(|row|row["h"].is_number() && collection(&row["cells"]).is_ok_and(|cells|cells.iter().all(|cell|text_body(&cell["text"])))) => {}
-                    Some("chart") if element["fontSize"].is_number() && collection(&element["categories"])?.iter().all(Value::is_string)
+                    "chart" if element["fontSize"].is_number() && collection(&element["categories"])?.iter().all(Value::is_string)
                         && collection(&element["series"])?.iter().all(|series|series["name"].is_string() && collection(&series["values"]).is_ok_and(|values|values.iter().all(Value::is_number))) => {}
                     _ => return Err(office::FAILED),
                 }
@@ -270,6 +281,16 @@ fn validate(deck: &Value) -> Result<(),office::Fault> {
         return Err(office::FAILED);
     }
     Ok(())
+}
+
+const KINDS: [&str; 5] = ["shape","image","line","table","chart"];
+const RASTER: [&str; 5] = ["image/png","image/jpeg","image/gif","image/webp","image/bmp"];
+
+/// A file of another kind, such as a video. It is only kept, never shown, and must be part of the deck and not an address.
+fn kept(asset: &Value) -> bool {
+    let Some((prefix,body)) = asset["data"].as_str().and_then(|data|data.split_once(";base64,")) else { return false };
+    let Some(mime) = prefix.strip_prefix("data:") else { return false };
+    !RASTER.contains(&mime) && asset["mime"].as_str().is_some_and(|kind|!RASTER.contains(&kind)) && STANDARD.decode(body).is_ok()
 }
 
 fn raster(asset: &Value) -> bool {
@@ -335,6 +356,38 @@ mod tests {
         assert_eq!(parts["slide:first"],deck["slides"][0]);
         assert_eq!(parts["chunk:picture:0"],deck["assets"]["picture"]["data"]);
         assert_eq!(parts["meta"]["assetIds"],json!(["picture"]));
+    }
+
+    #[test]
+    fn keeps_content_of_a_later_release() {
+        let mut deck = empty_deck();
+        deck["sections"] = json!([{"name":"Start"}]);
+        deck["slides"][0]["audio"] = json!({"assetId":"song"});
+        deck["slides"][0]["elements"] = json!([{"id":"clip","type":"video","x":"later","caption":"<script>","source":{"assetId":"movie"}}]);
+        deck["assets"]["movie"] = json!({"id":"movie","mime":"video/mp4","data":"data:video/mp4;codecs=later;base64,AAAA","length":3});
+        validate(&deck).unwrap();
+        let parts: HashMap<_,_> = split(deck.clone()).unwrap().1.into_iter().collect();
+        assert_eq!(parts["slide:first"],deck["slides"][0]);
+        assert_eq!(parts["meta"]["sections"],deck["sections"]);
+        assert_eq!(parts["asset:movie"]["length"],3);
+
+        let refused = |path: &str, value: Value| {
+            let mut changed = deck.clone();
+            *changed.pointer_mut(path).unwrap() = value;
+            assert!(validate(&changed).is_err(),"{path}");
+        };
+        let clip = deck["slides"][0]["elements"][0].clone();
+        refused("/slides/0/elements/0/id",json!("a b"));
+        refused("/slides/0/elements/0/type",json!(""));
+        refused("/slides/0/elements/0/type",json!({}));
+        refused("/slides/0/elements",json!([clip,clip]));
+        refused("/slides/0/elements",json!((0..1001).map(|id|json!({"id":format!("v{id}"),"type":"video"})).collect::<Vec<_>>()));
+        refused("/assets/movie/data",json!("https://example.test/movie.mp4"));
+        refused("/assets/movie/data",json!("data:image/png;base64,AAAA"));
+        refused("/schema",json!(2));
+        // Neither a picture nor a background can show a file that is not an image.
+        refused("/slides/0/background",json!({"color":"#ffffff","image":"movie"}));
+        refused("/slides/0/elements/0",json!({"id":"p","type":"image","x":0,"y":0,"w":1,"h":1,"rotation":0,"opacity":1,"stroke":{"width":1},"assetId":"movie"}));
     }
 
     #[test]

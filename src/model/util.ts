@@ -79,6 +79,12 @@ export function safeUrl(url: string | null | undefined): string | null {
   return null;
 }
 
+/** A file that is stored in the presentation itself. Only images of the types below are ever shown. */
+export function isEmbeddedFile(value: unknown): value is string {
+  return typeof value === 'string' && value.length <= 24 * 1024 * 1024
+    && /^data:[\w.+-]+\/[\w.+-]+(?:;[\w.+-]+=[\w.+-]+)*;base64,[A-Za-z0-9+/]+={0,2}$/.test(value);
+}
+
 /** Embedded images must stay local to the presentation. */
 export function isEmbeddedRaster(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 24 * 1024 * 1024

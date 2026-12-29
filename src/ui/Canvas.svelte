@@ -10,6 +10,7 @@
   import { connectionSite, elementBounds, lineEnds, lineFromEnds, rotatePt, unionRect, type Pt, type Rect } from '../model/geometry';
   import { createLine, createShape, createTextBox } from '../model/defaults';
   import type { ConnectorEnd, LineElement, SlideElement } from '../model/types';
+  import { isUnknown } from '../model/unknown';
   import { uid } from '../model/util';
   import SlideView from '../render/SlideView.svelte';
   import Ruler from './Ruler.svelte';
@@ -36,7 +37,7 @@
 
   const slide = $derived(ed.mode === 'slides' ? ed.slide : null);
   const target = $derived(ed.mode === 'master' ? ed.masterTarget : null);
-  const elements = $derived(ed.elements);
+  const elements = $derived(ed.elements.filter((e) => !isUnknown(e)));
   const selected = $derived(ed.selected);
 
   // Transient visuals

@@ -2,6 +2,7 @@
 import { jsPDF } from 'jspdf';
 import type { Presentation } from '../model/types';
 import type { FidelityIssue } from '../adapters/interfaces';
+import { withoutUnknown } from '../model/unknown';
 import { drawSlide, loadImages, type Ctx2D } from '../render/canvasRender';
 
 function pdfFamily(family: string): string {
@@ -22,11 +23,13 @@ async function normaliseImages(images: Map<string, CanvasImageSource>) {
   }
 }
 
-export async function exportPdf(doc: Presentation, opts: { includeHidden?: boolean } = {}): Promise<{ blob: Blob; issues: FidelityIssue[] }> {
+export async function exportPdf(source: Presentation, opts: { includeHidden?: boolean } = {}): Promise<{ blob: Blob; issues: FidelityIssue[] }> {
+  const { doc, issues: unknown } = withoutUnknown(source);
   const slides = doc.slides.filter((s) => opts.includeHidden || !s.hidden);
   if (!slides.length) throw new Error('There are no visible slides to export. Unhide a slide first.');
   const issues: FidelityIssue[] = [
     { severity: 'info', feature: 'Fonts', detail: 'PDF text uses the standard Helvetica/Times/Courier families; custom fonts are substituted.' },
+    ...unknown.filter((issue) => !issue.slide || slides.includes(doc.slides[issue.slide - 1])),
   ];
   if (slides.length < doc.slides.length) issues.push({ severity: 'info', feature: 'Skipped slides', detail: `${doc.slides.length - slides.length} skipped slide(s) left out.` });
   if (slides.some((s) => s.animations.length || s.transition.type !== 'none')) issues.push({ severity: 'info', feature: 'Motion', detail: 'Transitions and animations do not apply to PDF; every object is shown.' });

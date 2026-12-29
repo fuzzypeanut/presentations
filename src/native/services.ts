@@ -1,6 +1,6 @@
 import type { DocumentSummary, PersistenceAdapter, RevisionHistoryAdapter } from '../adapters/interfaces';
 import { createPresentation } from '../model/defaults';
-import { incomplete, normalize, normalizeSlide, pruneAssets } from '../model/serialize';
+import { incomplete, inspect, normalize, normalizeSlide, pruneAssets } from '../model/serialize';
 import { mergePresentations } from './merge';
 import { transient, watched } from './availability';
 import { LocalDraftJournal } from './drafts';
@@ -157,15 +157,15 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
   }
 
   async thumbnail(item: Summary): Promise<Presentation> {
-    const meta = await this.part<Descriptor>(item.id, 'meta', item.revision);
-    const slide = await this.part<Slide>(item.id, 'slide:' + meta.slideIds[0], item.revision);
+    const { slideIds, assetIds, ...meta } = await this.part<Descriptor>(item.id, 'meta', item.revision);
+    const slide = await this.part<Slide>(item.id, 'slide:' + slideIds[0], item.revision);
     const bare = normalize({ ...meta, id: item.id, title: item.title, slides: [slide], assets: {} });
     const ids = new Set<string>();
     for (const page of [slide, ...bare.layouts, ...bare.masters]) {
       if (page.background?.image) ids.add(page.background.image);
       for (const element of page.elements) if (element.type === 'image') ids.add(element.assetId);
     }
-    return normalize({ ...bare, assets: await this.assets(item.id, meta.assetIds.filter(id => ids.has(id)), item.revision) });
+    return normalize({ ...bare, assets: await this.assets(item.id, assetIds.filter(id => ids.has(id)), item.revision) });
   }
 
   summary(id: string) {
@@ -246,7 +246,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     if (reset || keys.some(key => !key.startsWith('slide:'))) return this.load(id, String(revision));
     return {...previous, slides: await Promise.all(previous.slides.map(slide =>
       keys.includes('slide:' + slide.id) ? this.part<Slide>(id, 'slide:' + slide.id, revision)
-        .then(part => normalizeSlide(part, previous.layouts)) : slide))};
+        .then(part => normalizeSlide(inspect(part), previous.layouts)) : slide))};
   }
 
   /** Reads what members stored since the last observed revision, without changing what the editor shows. */
@@ -262,13 +262,13 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
   async load(id: string, version?: string): Promise<Presentation> {
     const item = await this.summary(id);
     const at = version ? Number(version) : item.revision;
-    const meta = await this.part<Descriptor>(id, 'meta', at);
+    const { slideIds, assetIds, ...meta } = await this.part<Descriptor>(id, 'meta', at);
     const slides: Slide[] = [];
     // Pin all parts to a single revision and keep I/O bounded for large decks.
-    for (let cursor = 0; cursor < meta.slideIds.length; cursor += 8) {
-      slides.push(...await Promise.all(meta.slideIds.slice(cursor, cursor + 8).map(slide => this.part<Slide>(id, 'slide:' + slide, at))));
+    for (let cursor = 0; cursor < slideIds.length; cursor += 8) {
+      slides.push(...await Promise.all(slideIds.slice(cursor, cursor + 8).map(slide => this.part<Slide>(id, 'slide:' + slide, at))));
     }
-    const doc = normalize({ ...meta, id, title: version ? meta.title : item.title, slides, assets: await this.assets(id, meta.assetIds, at) });
+    const doc = normalize({ ...meta, id, title: version ? meta.title : item.title, slides, assets: await this.assets(id, assetIds, at) });
     if (!version) {
       this.attempts.delete(id);
       this.observed.set(id, { revision: at, doc, seen: doc });
