@@ -25,8 +25,11 @@ src/
   - `table`
   - `chart`
 
+- `UnknownElement`: an object of a later release. It is kept as it is stored; see `model/unknown.ts`.
+
 Conventions:
 
+- A field or object that the model does not know is kept, never dropped. Copy existing objects with a spread, and add to them.
 - Every object has a stable string id from `uid()`.
 - Units are CSS pixels at 96 dpi (1 px = 9525 EMU) and font sizes are points.
 - Colours and fonts may refer to the theme (`theme:accent1`, `theme:heading`), so changing the theme restyles the deck.

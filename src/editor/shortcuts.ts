@@ -2,6 +2,7 @@
 import { tick } from 'svelte';
 import { ed } from './store.svelte';
 import * as A from './actions';
+import { isUnknown } from '../model/unknown';
 
 const CLIP_TYPE = 'application/x-fp-slides';
 
@@ -27,7 +28,7 @@ function goRelativeSlide(delta: number) {
 
 /** Selects the next object. After the last one it keeps the selection, for the toolbar, and returns false. */
 function cycleSelection(delta: number): boolean {
-  const els = ed.elements;
+  const els = ed.elements.filter((e) => !isUnknown(e));
   const cur = ed.selection.length ? els.findIndex((e) => e.id === ed.selection[ed.selection.length - 1]) : delta > 0 ? -1 : els.length;
   const next = els[cur + delta];
   if (next) ed.select([next.id]);

@@ -119,6 +119,8 @@ export function shapePath(kind: ShapeKind, w: number, h: number): PathCmd[] {
         ['C', w * 0.95, -h * 0.05, w * 0.5, h * 0.05, w / 2, h * 0.25],
         ['Z'],
       ];
+    default: // A shape of a later release.
+      return shapePath('rect', w, h);
   }
 }
 

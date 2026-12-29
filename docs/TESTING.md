@@ -44,6 +44,7 @@ localhost, so the slideshow does not start in a standalone editor served over pl
   - PDF page count.
   - Native JSON round trip and the fidelity report.
   - Autosave restoring after a reload; named versions saved and restored.
+- **`e2e/unknown.spec.ts`** (unit tests: `tests/unknown-content.test.ts`): objects and fields of a later release stay unchanged while a deck is edited, saved, restored, presented and exported, and a file of a newer version is refused.
 - **`e2e/show.spec.ts`**
   - Slideshow: keyboard and mouse navigation, hidden slides skipped, go to slide number, exit.
   - Animation steps.

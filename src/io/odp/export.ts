@@ -12,6 +12,7 @@ import { dataUrlToBytes, esc, extFromMime } from '../xml';
 import { shapePath, lineEnds, elbowPoints } from '../../model/geometry';
 import { resolveColor, resolveFont } from '../../model/util';
 import { SOFT_BREAK } from '../../model/text';
+import { withoutUnknown } from '../../model/unknown';
 
 const NS = [
   'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"',
@@ -318,6 +319,8 @@ function elementXml(e: SlideElement, ctx: Ctx, idOf: Map<string, string>): strin
       return tableXml(e, ctx, id);
     case 'chart':
       return chartXml(e, ctx, id);
+    default:
+      return '';
   }
 }
 
@@ -367,10 +370,10 @@ function bgProps(bg: Background | null | undefined, ctx: Ctx): string {
   return ` draw:fill="solid" draw:fill-color="${color(bg.color, ctx, '#ffffff')}"`;
 }
 
-export async function exportOdp(doc: Presentation): Promise<{ data: Uint8Array; issues: FidelityIssue[] }> {
+export async function exportOdp(source: Presentation): Promise<{ data: Uint8Array; issues: FidelityIssue[] }> {
+  const { doc, issues } = withoutUnknown(source);
   const zip = new JSZip();
   zip.file('mimetype', 'application/vnd.oasis.opendocument.presentation', { compression: 'STORE' });
-  const issues: FidelityIssue[] = [];
   const cellStyles = new Styles('table-cell', 'ce');
   const rowStyles = new Styles('table-row', 'ro');
   const ctx: Ctx = {

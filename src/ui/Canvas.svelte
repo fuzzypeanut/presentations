@@ -10,7 +10,8 @@
   import { connectionSite, elementBounds, lineEnds, lineFromEnds, rotatePt, unionRect, type Pt, type Rect } from '../model/geometry';
   import { createLine, createShape, createTextBox } from '../model/defaults';
   import type { ConnectorEnd, LineElement, SlideElement } from '../model/types';
-  import { uid } from '../model/util';
+  import { isUnknown } from '../model/unknown';
+  import { isEmbeddedRaster, uid } from '../model/util';
   import SlideView from '../render/SlideView.svelte';
   import Ruler from './Ruler.svelte';
 
@@ -36,7 +37,7 @@
 
   const slide = $derived(ed.mode === 'slides' ? ed.slide : null);
   const target = $derived(ed.mode === 'master' ? ed.masterTarget : null);
-  const elements = $derived(ed.elements);
+  const elements = $derived(ed.elements.filter((e) => !isUnknown(e)));
   const selected = $derived(ed.selected);
 
   // Transient visuals
@@ -614,7 +615,8 @@
     if (!single || single.type !== 'image' || ed.cropping !== single.id) return null;
     const fw = single.w / (1 - single.crop.l - single.crop.r);
     const fh = single.h / (1 - single.crop.t - single.crop.b);
-    return { x: single.x - single.crop.l * fw, y: single.y - single.crop.t * fh, w: fw, h: fh, src: ed.doc.assets[single.assetId]?.data };
+    const src = ed.doc.assets[single.assetId]?.data;
+    return { x: single.x - single.crop.l * fw, y: single.y - single.crop.t * fh, w: fw, h: fh, src: isEmbeddedRaster(src) ? `url('${src}')` : 'none' };
   });
   const siteEl = $derived(sitesFor ? elements.find((x) => x.id === sitesFor) : null);
   const R = (v: number) => Math.round(v * 100) / 100;
@@ -685,7 +687,7 @@
         {/if}
 
         {#if cropFull}
-          <div class="crop-ghost" style="left:{cropFull.x * z}px;top:{cropFull.y * z}px;width:{cropFull.w * z}px;height:{cropFull.h * z}px;background-image:url('{cropFull.src}')"></div>
+          <div class="crop-ghost" style="left:{cropFull.x * z}px;top:{cropFull.y * z}px;width:{cropFull.w * z}px;height:{cropFull.h * z}px;background-image:{cropFull.src}"></div>
         {/if}
 
         {#if ed.editing && single}

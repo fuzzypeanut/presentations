@@ -8,6 +8,7 @@ import { arrowHead, arrowInset, elbowPoints, lineEnds, shapePath, type PathCmd, 
 import { chartPrims } from '../model/chart';
 import { resolveColor, resolveFont } from '../model/util';
 import { paraText, SOFT_BREAK } from '../model/text';
+import { isUnknown } from '../model/unknown';
 
 export type Ctx2D = CanvasRenderingContext2D;
 
@@ -242,6 +243,7 @@ function drawBackground(ctx: Ctx2D, bg: Background, doc: Presentation, opts: Ren
 }
 
 export function drawElement(ctx: Ctx2D, e: SlideElement, doc: Presentation, opts: RenderOptions) {
+  if (isUnknown(e)) return;
   ctx.save();
   ctx.globalAlpha = e.opacity ?? 1;
   if (e.type !== 'line') {

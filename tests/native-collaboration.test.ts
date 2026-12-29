@@ -3,7 +3,12 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { configureAdapters, createLocalAdapters } from '../src/adapters/local';
 import { configureFileHost, saveNow } from '../src/editor/actions';
 import { ed } from '../src/editor/store.svelte';
-import { createPresentation } from '../src/model/defaults';
+import JSZip from 'jszip';
+import { exportOdp } from '../src/io/odp/export';
+import { importOdp } from '../src/io/odp/import';
+import { exportPptx } from '../src/io/pptx/export';
+import { importPptx } from '../src/io/pptx/import';
+import { createImage, createPresentation } from '../src/model/defaults';
 import type { Presentation, Slide } from '../src/model/types';
 import { transient } from '../src/native/availability';
 import { HostedPresentations } from '../src/native/services';
@@ -134,6 +139,79 @@ describe('hosted collaboration', () => {
     expect(nameOf(stored, 1, 1)).toBe('Ben ' + others);
     expect(stored.slides[1].elements.some((element: any) => element.name === 'Ana')).toBe(true);
   });
+
+  it('keeps content of a later release while both releases change one slide', async () => {
+    const { server, id, ana, ben } = await shared();
+    // A later release stored an object, fields and an asset that this one does not know.
+    const key = 'slide:' + server.at('meta').slideIds[0];
+    const clip = { id: 'clip', type: 'video', source: { assetId: 'movie' } };
+    const slide = copy(server.at(key));
+    server.revision++;
+    server.put(key, { ...slide, audio: 'song', elements: [clip, ...slide.elements] });
+    server.put('meta', { ...server.at('meta'), sections: [1], assetIds: ['movie'] });
+    server.put('asset:movie', { id: 'movie', mime: 'video/webm', chunks: 1 });
+    server.put('chunk:movie:0', 'data:video/webm;codecs=vp9,opus;base64,AAAA');
+    const [mine, theirs] = [await ana.load(id), await ben.load(id)];
+    expect([ana.unreadable(id), 'slideIds' in mine, server.revision]).toEqual([false, false, 2]);
+
+    // The later release changes its object while this one changes another object, and then the list of objects.
+    const changed = { ...clip, source: { assetId: 'movie', start: 3 } };
+    server.beforeSave = () => {
+      server.beforeSave = undefined;
+      server.revision++;
+      server.put(key, { ...server.at(key), elements: [changed, ...slide.elements] });
+    };
+    await ana.save(rename(mine, 0, 1, 'Ana'));
+    expect(server.at(key)).toMatchObject({ audio: 'song', elements: [changed, { name: 'Ana' }, {}] });
+    const added = copy(theirs);
+    added.slides[0].notes = 'Ben';
+    added.slides[0].elements.push({ ...copy(added.slides[0].elements[1]), id: 'added' } as any);
+    added.title = 'Renamed';
+    await ben.save(added);
+    expect(server.at(key)).toMatchObject({ audio: 'song', notes: 'Ben', elements: [changed, { name: 'Ana' }, {}, { id: 'added' }] });
+    expect(server.at(key).elements[0]).toEqual(changed);
+    expect(server.at('meta')).toMatchObject({ title: 'Renamed', sections: [1], assetIds: ['movie'] });
+
+    // A file that cannot be kept makes the presentation view-only, so a change of the title does not remove it.
+    server.put('chunk:movie:0', 'data:video/webm;base64,AAA');
+    const viewed = await ana.load(id);
+    expect(ana.unreadable(id)).toBe(true);
+    await expect(ana.save({ ...viewed, title: 'Again' })).rejects.toThrow('could not be read');
+    expect(server.at('meta')).toMatchObject({ title: 'Renamed', assetIds: ['movie'] });
+
+    // A version that this release cannot read is refused, and nothing is written.
+    server.put('meta', { ...server.at('meta'), schema: 2 });
+    const saves = server.saves;
+    await expect(ana.load(id)).rejects.toThrow('newer version');
+    expect(server.saves).toBe(saves);
+  });
+
+  it.each([['PPTX', exportPptx, importPptx, 'ppt/media/image1.png'], ['ODP', exportOdp, importOdp, 'Pictures/img1.png']] as const)(
+    'opens an imported %s file with an empty picture for editing', async (_, write, read, picture) => {
+      const doc = createPresentation();
+      const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2xsAAAAASUVORK5CYII=';
+      for (const id of ['empty', 'whole']) {
+        doc.assets[id] = { id, mime: 'image/png', data, w: 1, h: 1 };
+        doc.slides[0].elements.push(createImage(id, 0, 0, 10, 10));
+      }
+      const zip = await JSZip.loadAsync((await write(doc)).data);
+      expect(zip.file(picture)).not.toBeNull();
+      zip.file(picture, new Uint8Array());
+      const { doc: imported } = await read(await zip.generateAsync({ type: 'uint8array' }));
+      expect(Object.values(imported.assets).map((asset) => asset.data).sort()).toEqual(['data:image/png;base64,', data]);
+
+      const server = new Server();
+      const ana = new HostedPresentations(server.request, 'household', 'ana');
+      const { id } = await ana.create(imported);
+      const opened = await ana.load(id);
+      expect(ana.unreadable(id)).toBe(false);
+      await ana.save({ ...opened, title: 'Renamed' });
+      const stored = await latest(server, id);
+      expect(server.at('meta').title).toBe('Renamed');
+      expect(stored.slides).toEqual(opened.slides);
+      expect(stored.slides[0].elements.filter((element) => element.type === 'image')).toHaveLength(2);
+      expect(Object.values(stored.assets).map((asset) => asset.data)).toEqual([data]);
+    });
 
   it('keeps its own save when an update from before that save arrives after it', async () => {
     const { server, id, ana, ben, mine, theirs } = await shared();

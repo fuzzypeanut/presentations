@@ -13,6 +13,7 @@ import { dataUrlToBytes, esc, extFromMime, toEmu } from '../xml';
 import { pieColor } from '../../model/chart';
 import { resolveColor } from '../../model/util';
 import { SOFT_BREAK } from '../../model/text';
+import { withoutUnknown } from '../../model/unknown';
 
 const NS_A = 'http://schemas.openxmlformats.org/drawingml/2006/main';
 const NS_R = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships';
@@ -363,6 +364,8 @@ async function elementXml(e: SlideElement, ctx: Ctx, ph: Map<string, number>, co
       return tableXml(e, ctx);
     case 'chart':
       return chartXml(e, ctx);
+    default:
+      return '';
   }
 }
 
@@ -468,9 +471,9 @@ export interface PptxOptions {
   convertImage?: ImageConverter;
 }
 
-export async function exportPptx(doc: Presentation, opts: PptxOptions = {}): Promise<{ data: Uint8Array; issues: FidelityIssue[] }> {
+export async function exportPptx(source: Presentation, opts: PptxOptions = {}): Promise<{ data: Uint8Array; issues: FidelityIssue[] }> {
+  const { doc, issues } = withoutUnknown(source);
   const zip = new JSZip();
-  const issues: FidelityIssue[] = [];
   const media = new Map<string, string>();
   const charts = { n: 0 };
   const ct: string[] = [];

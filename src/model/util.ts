@@ -79,6 +79,26 @@ export function safeUrl(url: string | null | undefined): string | null {
   return null;
 }
 
+/** The service accepts the same identifiers of slides, layouts, masters, objects and assets (`valid_object_id`). */
+export function isObjectId(value: unknown): value is string {
+  return typeof value === 'string' && /^[A-Za-z0-9_-]{1,100}$/.test(value);
+}
+
+const RASTER = /^image\/(?:png|jpeg|gif|webp|bmp)$/;
+
+/**
+ * A file of another kind that is stored in the presentation itself, such as a video. It is only kept, never shown.
+ * The service has the same rule (`kept` in office.rs): anything can stand before the first `;base64,`.
+ */
+export function isKeptFile(asset: { mime?: unknown; data?: unknown }): boolean {
+  const { mime, data } = asset;
+  if (typeof mime !== 'string' || typeof data !== 'string' || data.length > 24 * 1024 * 1024) return false;
+  const end = data.indexOf(';base64,');
+  if (end < 5 || !data.startsWith('data:') || RASTER.test(data.slice(5, end)) || RASTER.test(mime)) return false;
+  const body = data.slice(end + 8);
+  return body.length % 4 === 0 && /^[A-Za-z0-9+/]*(?:[AQgw]==|[AEIMQUYcgkosw048]=)?$/.test(body);
+}
+
 /** Embedded images must stay local to the presentation. */
 export function isEmbeddedRaster(value: unknown): value is string {
   return typeof value === 'string' && value.length <= 24 * 1024 * 1024

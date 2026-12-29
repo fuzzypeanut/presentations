@@ -1,6 +1,7 @@
-import type { Asset, Presentation, Slide, SlideElement, TextBody } from './types';
+import type { Presentation, Slide, SlideElement, TextBody } from './types';
 import { createPresentation, noStroke, textBody } from './defaults';
-import { isEmbeddedRaster } from './util';
+import { isEmbeddedRaster, isKeptFile, isObjectId } from './util';
+import { isUnknown } from './unknown';
 import { THEMES } from './themes';
 
 export const FILE_MAGIC = 'fuzzypeanut-presentation';
@@ -10,27 +11,39 @@ export function serialize(doc: Presentation, pretty = false): string {
   return JSON.stringify({ format: FILE_MAGIC, version: 1, presentation: pruneAssets(doc) }, null, pretty ? 2 : 0);
 }
 
-/** Drop assets nothing refers to. */
+/** Drop assets nothing refers to. Content that this release cannot read can refer to an asset too, in a field of any name. */
 export function pruneAssets(doc: Presentation): Presentation {
   const used = new Set<string>();
-  const visit = (els: SlideElement[]) => els.forEach((e) => e.type === 'image' && used.add(e.assetId));
-  doc.slides.forEach((s) => {
-    visit(s.elements);
-    if (s.background?.image) used.add(s.background.image);
-  });
-  doc.layouts.forEach((l) => {
-    visit(l.elements);
-    if (l.background?.image) used.add(l.background.image);
-  });
-  doc.masters.forEach((m) => {
-    visit(m.elements);
-    if (m.background.image) used.add(m.background.image);
-  });
+  const visit = (value: unknown) => {
+    if (typeof value === 'string') used.add(value);
+    else if (value && typeof value === 'object') for (const [key, item] of Object.entries(value)) {
+      used.add(key);
+      visit(item);
+    }
+  };
+  if (Object.keys(doc.assets).length) visit({ ...doc, assets: null });
   const assets = Object.fromEntries(Object.entries(doc.assets).filter(([k]) => used.has(k)));
   return Object.keys(assets).length === Object.keys(doc.assets).length ? doc : { ...doc, assets };
 }
 
 export class FormatError extends Error {}
+
+const newer = () => new FormatError('This presentation was made with a newer version of Presentations, which this version cannot read. Nothing was changed.');
+const unreadable = () => new FormatError('This presentation has objects that could not be read. Nothing was changed.');
+
+/** The service has the same limit (`MAX_DEPTH` in office.rs). */
+const maxDepth = 100;
+const maxUnknown = 1000;
+
+/** Bounds stored or imported content before anything else reads it. Unknown parts are kept, so they are included. */
+export function inspect<T>(value: T, depth = 1): T {
+  if (!value || typeof value !== 'object') return value;
+  if (depth > maxDepth) throw new FormatError('This presentation is nested too deeply.');
+  // Copying an object with this key would change its prototype instead of keeping the value.
+  if (Object.hasOwn(value, '__proto__')) throw unreadable();
+  for (const item of Object.values(value)) inspect(item, depth + 1);
+  return value;
+}
 
 /** Parse and normalise a native file; fills defaults so older or partial files still load. */
 export function deserialize(json: string): Presentation {
@@ -40,9 +53,13 @@ export function deserialize(json: string): Presentation {
   } catch {
     throw new FormatError('The file is not valid JSON.');
   }
-  const p = raw?.format === FILE_MAGIC ? raw.presentation : raw;
+  const { format, version, presentation, ...rest } = raw?.format === FILE_MAGIC ? raw : { presentation: raw };
+  if (format && ((version ?? 1) !== 1 || Object.keys(rest).length)) throw newer();
+  const p = presentation;
   if (!p || !Array.isArray(p.slides) || p.slides.length > 1000) throw new FormatError('The file does not contain a presentation.');
-  return normalize(p);
+  const doc = normalize(p);
+  if (incomplete(doc)) throw unreadable();
+  return doc;
 }
 
 function normBody(b: any, fallback?: TextBody): TextBody {
@@ -60,7 +77,7 @@ function normBody(b: any, fallback?: TextBody): TextBody {
 }
 
 function normElement(e: any): SlideElement | null {
-  if (!e || typeof e !== 'object' || !e.type || !e.id) return null;
+  if (!e || typeof e !== 'object' || typeof e.type !== 'string' || !e.type || !e.id) return null;
   const common = { rotation: 0, opacity: 1, x: 0, y: 0, w: 100, h: 100 };
   switch (e.type) {
     case 'shape':
@@ -72,43 +89,78 @@ function normElement(e: any): SlideElement | null {
     case 'table':
       return {
         ...common, borderColor: '#bdc1c6', borderWidth: 1, ...e,
-        rows: (e.rows ?? []).map((r: any) => ({ h: r.h ?? 30, cells: (r.cells ?? []).map((c: any) => ({ fill: c.fill ?? null, text: normBody(c.text) })) })),
+        rows: (e.rows ?? []).map(({ h, cells, ...rest }: any) => ({
+          h: h ?? 30, cells: (cells ?? []).map(({ fill, text, ...rest }: any) => ({ fill: fill ?? null, text: normBody(text), ...rest })), ...rest,
+        })),
       };
     case 'chart':
       return { ...common, chartType: 'column', title: '', categories: [], series: [], legend: true, dataLabels: false, textColor: 'theme:dk1', fontSize: 12, ...e };
     default:
-      return null;
+      return e;
   }
 }
 
-/** Element lists that lack an object of the stored list, because this editor cannot read it. */
-const shortened = new WeakSet<SlideElement[]>();
+/** Lists of objects or assets that lack an entry of the stored list, because it could not be kept. */
+const shortened = new WeakSet<object>();
 
 const normEls = (els: any): SlideElement[] => {
-  const read = Array.isArray(els) ? els.map(normElement).filter(Boolean) as SlideElement[] : [];
+  const ids = new Set<unknown>();
+  // Objects are shown and combined by id, so one that shares its id cannot be kept.
+  const read = (Array.isArray(els) ? els.map(normElement) : []).filter((e) => e && !ids.has(e.id) && ids.add(e.id)) as SlideElement[];
+  if (read.filter(isUnknown).length > maxUnknown) throw new FormatError('This presentation has too many objects that this version cannot read.');
   if (els && read.length !== els.length) shortened.add(read);
   return read;
 };
 
-/** Whether storing a slide, layout or master of `doc` again could remove an object that this editor cannot read. */
-export const incomplete = (doc: Presentation) =>
-  [...doc.slides, ...doc.layouts, ...doc.masters].some(({ elements }) => shortened.has(elements));
+const distinct = (list: { id: string }[]) => list.every(({ id }) => isObjectId(id)) && new Set(list.map(({ id }) => id)).size === list.length;
+
+/** Whether storing `doc` again could remove something that this editor cannot read, or the service would refuse its ids. */
+export const incomplete = (doc: Presentation) => {
+  const lists = [doc.slides, doc.layouts, doc.masters];
+  return shortened.has(doc.assets) || !Object.keys(doc.assets).every(isObjectId) || !lists.every(distinct)
+    || lists.flat().some(({ elements }) => shortened.has(elements) || !distinct(elements));
+};
+
+/** The importers of PPTX and ODP store a picture file without content like this. */
+const EMPTY_IMAGE = /^data:image\/(?:png|jpeg|gif|webp|bmp);base64,$/i;
+
+/**
+ * Images are shown, so their fields are checked. Addresses are removed on purpose: nothing may be fetched.
+ * An empty image is removed too: it has nothing to lose.
+ */
+function normAssets(assets: any): Presentation['assets'] {
+  const read: Presentation['assets'] = {};
+  let lost = false;
+  for (const [id, asset] of Object.entries<any>(assets ?? {})) {
+    if (isEmbeddedRaster(asset?.data) && typeof asset.mime === 'string') {
+      read[id] = { ...asset, id, w: Number.isFinite(asset.w) ? asset.w : 1, h: Number.isFinite(asset.h) ? asset.h : 1,
+        name: typeof asset.name === 'string' ? asset.name : undefined };
+    } else if (asset && isKeptFile(asset)) read[id] = { ...asset, id };
+    else if (typeof asset?.data !== 'string' || !/^\s*(?:https?:)?\/\//i.test(asset.data) && !EMPTY_IMAGE.test(asset.data)) lost = true;
+  }
+  if (lost) shortened.add(read);
+  return read;
+}
 
 export function normalizeSlide(s: any, layouts: Presentation['layouts']): Slide {
+  const { id, layoutId, elements, background, notes, hidden, transition, animations, ...rest } = s;
   return {
-    id: s.id,
-    layoutId: layouts.some((layout) => layout.id === s.layoutId) ? s.layoutId : layouts[layouts.length - 1].id,
-    elements: normEls(s.elements),
-    background: s.background ?? null,
-    notes: String(s.notes ?? ''),
-    hidden: !!s.hidden,
-    transition: { type: 'none', duration: 500, ...(s.transition ?? {}) },
-    animations: Array.isArray(s.animations) ? s.animations : [],
+    id,
+    layoutId: layouts.some((layout) => layout.id === layoutId) ? layoutId : layouts[layouts.length - 1].id,
+    elements: normEls(elements),
+    background: background ?? null,
+    notes: String(notes ?? ''),
+    hidden: !!hidden,
+    transition: { type: 'none', duration: 500, ...(transition ?? {}) },
+    animations: Array.isArray(animations) ? animations : [],
+    ...rest,
   };
 }
 
-
 export function normalize(p: any): Presentation {
+  inspect(p);
+  if ((p.schema ?? 1) !== 1) throw newer();
+  const { schema: _schema, id, title, size, theme, masters: _masters, layouts: _layouts, slides: _slides, assets, guides, meta, ...rest } = p;
   const base = createPresentation();
   const masters = Array.isArray(p.masters) && p.masters.length ? p.masters.map((m: any) => ({ ...m, background: m.background ?? { color: 'theme:lt1' }, elements: normEls(m.elements) })) : base.masters;
   const layouts = Array.isArray(p.layouts) && p.layouts.length
@@ -117,21 +169,16 @@ export function normalize(p: any): Presentation {
   const slides: Slide[] = p.slides.map((slide: unknown) => normalizeSlide(slide, layouts));
   return {
     schema: 1,
-    id: p.id ?? base.id,
-    title: p.title ?? 'Untitled presentation',
-    size: [p.size?.w, p.size?.h].every(n => Number.isFinite(n) && n >= 1 && n <= 10000) ? { w: p.size.w, h: p.size.h } : base.size,
-    theme: p.theme?.colors ? { ...THEMES[0], ...p.theme, colors: { ...THEMES[0].colors, ...p.theme.colors }, fonts: { ...THEMES[0].fonts, ...(p.theme.fonts ?? {}) } } : base.theme,
+    id: id ?? base.id,
+    title: title ?? 'Untitled presentation',
+    size: [size?.w, size?.h].every(n => Number.isFinite(n) && n >= 1 && n <= 10000) ? { ...size } : base.size,
+    theme: theme?.colors ? { ...THEMES[0], ...theme, colors: { ...THEMES[0].colors, ...theme.colors }, fonts: { ...THEMES[0].fonts, ...(theme.fonts ?? {}) } } : base.theme,
     masters,
     layouts,
     slides: slides.length ? slides : base.slides,
-    assets: Object.fromEntries(Object.entries(p.assets ?? {}).flatMap(([id, value]) => {
-      const asset = value as Partial<Asset> | null;
-      if (!asset || !isEmbeddedRaster(asset.data) || typeof asset.mime !== 'string') return [];
-      return [[id, { id, mime: asset.mime, data: asset.data,
-        w: Number.isFinite(asset.w) ? asset.w! : 1, h: Number.isFinite(asset.h) ? asset.h! : 1,
-        name: typeof asset.name === 'string' ? asset.name : undefined }]];
-    })),
-    guides: { x: p.guides?.x ?? [], y: p.guides?.y ?? [] },
-    meta: { created: p.meta?.created ?? base.meta.created, modified: p.meta?.modified ?? base.meta.modified },
+    assets: normAssets(assets),
+    guides: { ...guides, x: guides?.x ?? [], y: guides?.y ?? [] },
+    meta: { ...meta, created: meta?.created ?? base.meta.created, modified: meta?.modified ?? base.meta.modified },
+    ...rest,
   };
 }

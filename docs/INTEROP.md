@@ -92,6 +92,7 @@ Google Slides remain unverified.
 - One page per shown slide. The export reports skipped slides and asks the user to unhide a slide when none can be exported. Text stays selectable, geometry is drawn as vector paths, and pictures are embedded as image objects. Speaker notes are available through Print with speaker notes.
 - Fonts are replaced by the standard PDF fonts (Helvetica, Times, Courier), so line breaks can differ slightly. Characters outside Latin-1 are reported.
 - Transitions and animations are not part of a PDF (reported).
+- Objects that this release cannot read are left out (reported). This applies to PPTX and ODP too.
 
 ## Printing
 
@@ -104,6 +105,34 @@ the browser's print dialog, which can also save as PDF with the original fonts.
 A versioned JSON serialisation of the whole model, including animations and
 images as data URLs. It is lossless; `src/model/serialize.ts` validates and
 normalises it on load.
+
+A later release may add objects and fields without a new file version. This
+release keeps them unchanged through editing, saving and export to this format:
+
+- An unknown object is shown in the editor as a placeholder. It cannot be
+  selected, moved or deleted by itself; deleting its slide deletes it. A new
+  slide size does not move or scale it.
+- A slideshow, a preview and a print leave it out. PPTX, ODP and PDF exports
+  leave it out and list it in the report.
+- An unknown kind of shape, line, chart, text setting or transition is exported
+  as the default. A picture or background without an image that this release can
+  show is left out. The report of a PPTX, ODP or PDF export lists both.
+- Embedded files of unknown kinds are kept while anything refers to them. They
+  are never shown. Assets that are web addresses are removed, as before, and so
+  are images without content, which older imports of PPTX and ODP could store.
+- Unknown objects and files are never rendered, and nothing in unknown content
+  is fetched. Unknown fields of a text do reach the page: the editor keeps them,
+  escaped, in the `data-r` attribute of the text, and only reads them back.
+- The editor and the service allow 100 levels of nesting. A slide can have at
+  most 1000 unknown objects.
+
+A file is refused, and nothing is changed, when its version is newer, or when
+it has something that could not be kept: an object without a type or an id of its
+own, an id that is not 1 to 100 letters, digits, `-` and `_`, or an embedded file
+that is damaged or larger than 24 MiB. A stored presentation with such content
+opens for viewing only.
+A release that changes what existing fields mean must therefore raise the file
+version and `schema`.
 
 ## Not supported (all formats)
 

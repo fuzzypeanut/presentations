@@ -2,6 +2,7 @@
   import { isEmbeddedRaster } from '../model/util';
 
   import type { Background, ContainerRef, Paragraph, Presentation, Slide, SlideElement } from '../model/types';
+  import { isUnknown, UNKNOWN_TEXT, unknownBox } from '../model/unknown';
   import { resolveColor } from '../model/util';
   import ElementView from './ElementView.svelte';
   import type { EditingState } from './types';
@@ -56,9 +57,10 @@
   /** Decorations from master/layout (placeholders never render behind slides). */
   const decor: SlideElement[] = $derived.by(() => {
     if (target?.kind === 'master') return [];
-    const m = master.elements.filter((e) => !e.placeholder);
+    const shown = (e: SlideElement) => !e.placeholder && !isUnknown(e);
+    const m = master.elements.filter(shown);
     if (target?.kind === 'layout') return m;
-    return [...m, ...(layout?.elements.filter((e) => !e.placeholder) ?? [])];
+    return [...m, ...(layout?.elements.filter(shown) ?? [])];
   });
   const elements: SlideElement[] = $derived.by(() => {
     if (slide) return slide.elements;
@@ -79,7 +81,13 @@
       </div>
     {/each}
     {#each elements as el (el.id)}
-      {#if prompts || !(el.placeholder && el.type === 'shape' && el.text.paragraphs.every((p) => p.runs.every((r) => !r.text)))}
+      {#if isUnknown(el)}
+        <!-- Only the editor says so. Slideshows and previews leave the object out, as exports do. -->
+        {#if prompts}
+          {@const box = unknownBox(el)}
+          <div class="fp-unknown" role="img" aria-label={UNKNOWN_TEXT} style="left:{box.x}px;top:{box.y}px;width:{box.w}px;height:{box.h}px">{UNKNOWN_TEXT}</div>
+        {/if}
+      {:else if prompts || !(el.placeholder && el.type === 'shape' && el.text.paragraphs.every((p) => p.runs.every((r) => !r.text)))}
         <ElementView
           {el}
           theme={doc.theme}
