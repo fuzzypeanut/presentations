@@ -541,6 +541,8 @@ const cases = {
     const first = service.id;
     const page = await (await member(service)).newPage();
     await page.addInitScript(() => { window.follows = true; });
+    // The browser reports file choosers only after this has reached it. Without it, the first shortcut could be faster.
+    page.on('filechooser', () => {});
     await page.goto(address(first));
     const report = page.getByRole('dialog', {name:'Imported report.odp'});
     const load = async () => {
