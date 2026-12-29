@@ -82,6 +82,29 @@ fn revision(headers: &HeaderMap) -> Result<i64, Fault> {
         .and_then(|value| value.parse().ok()).filter(|value| *value > 0).ok_or(INVALID)
 }
 
+/// Only the owner and editors may read earlier revisions. They can hold content that was removed before the deck was shared.
+fn earlier(role: &str) -> bool { matches!(role, "owner" | "editor") }
+
+/// Accepts a part for a viewer or commenter only when it is the present one and the deck still uses it.
+async fn current(db: &mut sqlx::PgConnection, org: &str, owner: Uuid, id: Uuid, key: &str, at: i64, revision: i64) -> Result<(), Fault> {
+    let changed: bool = sqlx::query_scalar(
+        "SELECT EXISTS (SELECT FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3 AND part=$4 AND revision>$5)",
+    ).bind(org).bind(owner).bind(id).bind(key).bind(at).fetch_one(&mut *db).await?;
+    if changed { return Err(STALE); }
+    // A removed picture keeps its parts, which earlier revisions need.
+    let (list, name) = match key.split_once(':') {
+        None => return Ok(()),
+        Some(("slide", name)) => ("slideIds", name),
+        Some(("chunk", name)) => ("assetIds", name.rsplit_once(':').map_or(name, |(name, _)| name)),
+        Some((_, name)) => ("assetIds", name),
+    };
+    let used: Option<bool> = sqlx::query_scalar(
+        "SELECT COALESCE(body->$5 ? $6,false) FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3
+         AND part='meta' AND revision<=$4 ORDER BY revision DESC LIMIT 1",
+    ).bind(org).bind(owner).bind(id).bind(revision).bind(list).bind(name).fetch_optional(db).await?;
+    if used == Some(true) { Ok(()) } else if at < revision { Err(STALE) } else { Err(MISSING) }
+}
+
 async fn read(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
     if let Some(id) = input.id {
         if input.sync == Some(true) { return live::sync(app,who,id,input.at,None).await; }
@@ -112,6 +135,7 @@ async fn read(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
             if !valid_key(&key) { return Err(INVALID); }
             let at = input.at.unwrap_or(deck.revision);
             if at < 1 || at > deck.revision { return Err(MISSING); }
+            if !earlier(&role) { current(&mut tx,&who.organization_id,owner,id,&key,at,deck.revision).await?; }
             let data = sqlx::query_scalar::<_, Option<Value>>(
                 "SELECT body FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3
                  AND part=$4 AND revision <= $5 ORDER BY revision DESC LIMIT 1",
@@ -120,6 +144,7 @@ async fn read(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
             return Ok(data);
         }
         if input.history == Some(true) {
+            if !earlier(&role) { return Err(DENIED); }
             let revisions: Vec<Value> = sqlx::query_scalar(
                 "SELECT jsonb_build_object('revision',revision,'changedAt',occurred_at,'operation',action)
                  FROM deck_mutation WHERE organization=$1 AND deck_id=$2

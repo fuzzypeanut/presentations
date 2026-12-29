@@ -140,9 +140,7 @@
     {/if}
     <ul>{#each revisions as revision (revision.id)}
       <li><span>{revision.label} · {new Date(revision.created).toLocaleString()}</span>
-        {#if role === 'owner' || role === 'editor'}
-          <button disabled={busy} onclick={() => pendingRestore = Number(revision.id)}>Restore revision {revision.id}</button>
-        {/if}</li>
+        <button disabled={busy} onclick={() => pendingRestore = Number(revision.id)}>Restore revision {revision.id}</button></li>
     {/each}</ul>
   {/if}
 </section>

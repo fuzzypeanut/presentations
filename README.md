@@ -106,6 +106,10 @@ Copies are exported only in the native `.fpslides` format (`application/json`), 
 
 Pull requests use the platform revision in `compat/suite.json`. Weekly and manually dispatched CI test the same application against the newest platform `v*` tag's contracts and deployment fixtures (main until the first tag). The SDK and design system stay pinned. These checks do not authorize a release or change the suite manifest.
 
+## Access and earlier versions
+
+Viewers and commenters read only the present presentation. The revision history, earlier versions of a part, removed slides and removed pictures are for the owner and editors, because they can hold content that was removed before the presentation was shared.
+
 ## Settings
 
 The hosted editor keeps each member's editor preferences on the server ([PRD 0071](prds/Done/0071-presentations-settings.md)). Without a choice, the editor follows the workspace theme. After building the images, `tests/run-settings.sh` checks the settings service against PostgreSQL and Authorization, and `tests/settings-browser.mjs` checks migration and offline use in Chromium. The commands are in `.github/workflows/ci.yml`.

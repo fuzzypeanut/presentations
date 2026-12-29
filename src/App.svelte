@@ -56,6 +56,7 @@
       if (!active) return;
       role = update.role;
       peers = update.peers;
+      if (panel === 'history' && !writable(role)) panel = null;
       if (!writable(role) && !ed.readOnly) {
         A.cancelScheduledSave();
         // The stored draft stays: access can return, and a proxy can answer 403 for another failure.
@@ -391,7 +392,7 @@
       <div class="collaboration">
         {#if role === 'owner'}<button aria-pressed={panel === 'sharing'} onclick={() => panel = panel === 'sharing' ? null : 'sharing'}>Sharing</button>{/if}
         <button aria-pressed={panel === 'comments'} onclick={() => panel = panel === 'comments' ? null : 'comments'}>Comments</button>
-        <button aria-pressed={panel === 'history'} onclick={() => panel = panel === 'history' ? null : 'history'}>Revision history</button>
+        {#if writable(role)}<button aria-pressed={panel === 'history'} onclick={() => panel = panel === 'history' ? null : 'history'}>Revision history</button>{/if}
         {#if disconnected}<span role="status">Reconnecting…</span>
         {:else if peers.length}<span>{peers.length} {peers.length === 1 ? 'collaborator' : 'collaborators'} active
           · {peers.filter(peer => peer.selection.slideId === ed.currentSlideId).length} on this slide

@@ -45,7 +45,7 @@ async function mount(page, offline = false, actorId = 'one', editor = false) {
           if (body?.operation === 'create') { window.deck = body; return {id:body.id, revision:1}; }
           const query = new URLSearchParams(path.split('?')[1]);
           if (query.has('part')) return window.deck.parts.find(part => part.key === query.get('part')).body;
-          if (query.has('sync')) return {revision:window.remote ?? 1, role:'owner', peers:[], parts:[], reset:false};
+          if (query.has('sync')) return {revision:window.remote ?? 1, role:window.role ?? 'owner', peers:[], parts:[], reset:false};
           if (query.has('draftKey')) return {key:'A'.repeat(43)};
           if (query.get('id')) return {id:window.deck.id, revision:1, title:'Example', role:'owner', starred:false,
             updatedAt:'2026-01-01T00:00:00Z'};
@@ -189,6 +189,17 @@ try {
   assert.equal(await read(second), "dark");
   await second.waitForFunction(() => window.settings('/settings/personal').then(saved => saved.revision === 4));
   assert.equal(snapshot.values[key], 'system');
+  // Members who may not edit do not get the revision history, also when the role changes while the panel is open.
+  const history = second.getByRole('button', {name:'Revision history'});
+  await history.click();
+  await second.getByRole('region', {name:'Revision history'}).waitFor();
+  await second.evaluate(() => { window.role = 'viewer'; });
+  await second.getByRole('region', {name:'Revision history'}).waitFor({state:'detached'});
+  assert.equal(await history.count(), 0);
+  await second.evaluate(() => { window.role = 'editor'; });
+  await history.waitFor();
+  await second.evaluate(() => { window.role = undefined; });
+  console.log('PASS only the owner and editors get the revision history');
   await draftOnClose(second);
   await openEditor(second, true);
   await second.locator('.fp-presentations .grid').waitFor();
