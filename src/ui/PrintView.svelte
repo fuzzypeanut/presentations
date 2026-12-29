@@ -14,6 +14,25 @@
   const pageCss = $derived(
     withNotes ? '@page { size: 8.5in 11in; margin: 0.5in; }' : `@page { size: ${Number(W)}px ${Number(H)}px; margin: 0; }`,
   );
+  /** Nothing around the slides is printed or takes space, also not the frame of the workspace. */
+  const onlySlides = `@media print {
+    body :not(:has(.print-root), .print-root, .print-root *) { display: none !important; }
+    body, body :has(.print-root) {
+      display: block !important; position: static !important; width: auto !important; height: auto !important; min-height: 0 !important;
+      max-width: none !important; overflow: visible !important; margin: 0 !important; padding: 0 !important; border: 0 !important;
+    }
+  }`;
+
+  // An adopted sheet, because the Shell's content security policy refuses style elements. Only numbers go into it.
+  $effect(() => {
+    if (!active) return;
+    const sheet = new CSSStyleSheet();
+    sheet.replaceSync(pageCss + onlySlides);
+    document.adoptedStyleSheets = [...document.adoptedStyleSheets, sheet];
+    return () => {
+      document.adoptedStyleSheets = document.adoptedStyleSheets.filter((other) => other !== sheet);
+    };
+  });
 
   async function waitForImages() {
     const imgs = [...document.querySelectorAll<HTMLImageElement>('.print-root img')];
@@ -40,12 +59,6 @@
     };
   });
 </script>
-
-<svelte:head>
-  {#if active}
-    {@html `<style id="fp-page-size">${pageCss}</style>`}
-  {/if}
-</svelte:head>
 
 {#if active}
   <div class="print-root" aria-hidden="true">
