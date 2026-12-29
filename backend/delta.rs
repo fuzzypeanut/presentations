@@ -23,6 +23,20 @@ pub(crate) fn fields(part: &str) -> Option<Fields<'_>> {
     serde_json::from_str(part).ok()
 }
 
+/// The number of slides that the part `meta` names.
+pub(crate) fn slides(meta: &str) -> Option<i32> {
+    #[derive(Deserialize)]
+    struct Meta { #[serde(rename="slideIds",deserialize_with="json::at_most::<_,_,1000>")] slides: Vec<String> }
+    let count = serde_json::from_str::<Meta>(meta).ok()?.slides.len();
+    (count > 0).then_some(count as i32)
+}
+
+pub(crate) fn is_slide(part: &str) -> bool {
+    #[derive(Deserialize)]
+    struct Slide<'a> { #[serde(borrow)] elements: &'a RawValue }
+    part.starts_with('{') && serde_json::from_str::<Slide>(part).is_ok_and(|slide| slide.elements.get().starts_with('['))
+}
+
 /// The text of the field `id` of an object.
 fn identity(object: &RawValue) -> Option<String> {
     #[derive(Deserialize)]

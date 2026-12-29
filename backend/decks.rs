@@ -405,6 +405,14 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
             None => None,
         };
         let body = merged.as_deref().or(part.body.map(RawValue::get));
+        if part.key == "meta" {
+            // The list of slides decides how many there are.
+            let count = body.and_then(delta::slides).ok_or(INVALID)?;
+            sqlx::query("UPDATE deck SET slide_count=$3 WHERE organization=$1 AND id=$2")
+                .bind(org).bind(id).bind(count).execute(&mut *tx).await?;
+        } else if part.key.starts_with("slide:") && body.is_some_and(|body| !delta::is_slide(body)) {
+            return Err(INVALID);
+        }
         store(&mut tx,org,owner,id,&part.key,next,body).await?;
     }
     sqlx::query(

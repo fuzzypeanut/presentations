@@ -41,6 +41,18 @@ def prepare():
     save(deck, 1, ("slide:first", slide("also removed")))
     save(deck, 2, ("slide:first", slide("public")), ("slide:second", None), ("meta", meta(["first"], ["kept"])), slideCount=1)
     write("shared", deck)
+    # What nobody could open is refused, and the list of slides decides how many there are.
+    def attempt(described, first, expected):
+        name = str(uuid4())
+        request("decks", dict(operation="create", id=name, requestId=str(uuid4()), title="Checked", slideCount=7, parts=[
+            dict(key="meta", body=described), dict(key="slide:first", body=first)]), method="POST", expected=expected)
+        return name
+    for described in ([], dict(title="Checked"), meta([], []), meta("first", []), meta([str(number) for number in range(1001)], [])):
+        attempt(described, slide(""), 400)
+    for first in ([], "text", dict(id="first"), dict(id="first", elements={})):
+        attempt(meta(["first"], []), first, 400)
+    assert request("decks?id=" + attempt(meta(["first"], []), slide(""), 200))["slideCount"] == 1
+    print("PASS only parts that can be opened are saved")
 
 
 def readers(role):
