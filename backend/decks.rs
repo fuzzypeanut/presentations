@@ -132,11 +132,12 @@ async fn part(app: &App, who: &Claims, tx: sqlx::Transaction<'_, sqlx::Postgres>
 async fn read(app: &App, who: &Claims, input: Input) -> Result<Response, Fault> {
     if let (Some(id), Some(key), None | Some(false), None | Some(false), None) = (input.id, &input.part, input.sync, input.draft_key, &input.comments) {
         if !valid_key(key) { return Err(INVALID); }
+        let groups = sharing::decide(app, who, id).await?;
         let mut tx = app.db.begin().await?;
         let (owner, revision): (Uuid, i64) = sqlx::query_as(
             "SELECT actor,revision FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR SHARE",
         ).bind(&who.organization_id).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
-        let role = sharing::role(app, &mut tx, who, id).await?;
+        let role = sharing::role(&mut tx, who, id, &groups).await?;
         let at = input.at.unwrap_or(revision);
         if at < 1 || at > revision { return Err(MISSING); }
         if !earlier(&role) { current(&mut tx,&who.organization_id,owner,id,key,at,revision).await?; }
@@ -148,10 +149,11 @@ async fn read(app: &App, who: &Claims, input: Input) -> Result<Response, Fault> 
 async fn details(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
     if let Some(id) = input.id {
         if input.sync == Some(true) { return live::sync(app,who,id,input.at,None).await; }
+        let groups = sharing::decide(app, who, id).await?;
         let mut tx = app.db.begin().await?;
         sqlx::query("SELECT id FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR SHARE")
             .bind(&who.organization_id).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
-        let role = sharing::role(app, &mut tx, who, id).await?;
+        let role = sharing::role(&mut tx, who, id, &groups).await?;
         if input.draft_key == Some(true) {
             if !matches!(role.as_str(), "owner" | "editor") { return Err(DENIED); }
             let master = &app.draft_key;
@@ -168,7 +170,9 @@ async fn details(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> 
         if let Some(slide) = input.comments { return review::list(&mut tx,&who.organization_id,id,&role,&slide).await; }
         if input.grants == Some(true) {
             if role != "owner" { return Err(MISSING); }
-            return sharing::grants(app, &mut tx, who, id).await;
+            let entries = sharing::grants(&mut tx, who, id).await?;
+            tx.commit().await?;
+            return sharing::named(app, who, id, entries).await;
         }
         if input.history == Some(true) {
             if !earlier(&role) { return Err(DENIED); }
@@ -248,6 +252,12 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
     if parts.iter().any(|part| part.objects.is_some() && (action != "save" || !part.key.starts_with("slide:") || part.body.is_some())) {
         return Err(INVALID);
     }
+    // Authorization is asked before memory, a connection or a lock is taken.
+    let groups = sharing::decide(app, who, mutation.id).await?;
+    let change = match mutation.grant {
+        Some(grant) => Some(sharing::prepare(app, who, mutation.id, grant.get().as_bytes()).await?),
+        None => None,
+    };
     let changed: Vec<&str> = parts.iter().filter(|part| part.objects.is_some()).map(|part| part.key.as_str()).collect();
     let room = delta::room(app, who, mutation.id, body.len(), &changed).await?;
     let mut tx = app.db.begin().await?;
@@ -262,7 +272,7 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
         if action != "delete" {
             sqlx::query("SELECT id FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR SHARE")
                 .bind(org).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
-            sharing::role(app, &mut tx, who, id).await?;
+            sharing::role(&mut tx, who, id, &groups).await?;
         }
         return Ok(json!({"id":id,"revision":revision}));
     }
@@ -274,10 +284,10 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
         let current: i64 = sqlx::query_scalar(
             "SELECT revision FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR UPDATE",
         ).bind(org).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
-        let role = sharing::role(app,&mut tx,who,id).await?;
-        if let Some(grant) = mutation.grant {
+        let role = sharing::role(&mut tx,who,id,&groups).await?;
+        if let Some(change) = change {
             if role!="owner" { return Err(DENIED); }
-            audited = sharing::grant(app,&mut tx,who,id,grant.get().as_bytes()).await?;
+            audited = sharing::grant(&mut tx,who,id,change).await?;
         } else if let Some(comment) = mutation.comment {
             audited = review::apply(&mut tx,who,id,current,&role,comment).await?;
         } else if mutation.starred==Some(true) {
@@ -297,7 +307,7 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
             "SELECT actor,revision FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR UPDATE",
         ).bind(org).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
         owner = actual_owner;
-        let role = sharing::role(app, &mut tx, who, id).await?;
+        let role = sharing::role(&mut tx, who, id, &groups).await?;
         if role != "owner" && (role != "editor" || !matches!(action,"save"|"restore")) { return Err(DENIED); }
         if expected > current || (current != expected && action != "save") { return Err(STALE); }
         for part in &parts {

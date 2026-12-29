@@ -96,5 +96,16 @@ def locked():
     assert waited < 14, waited
 
 
+def star():
+    request("decks", dict(operation="star", id=(root/"shared").read_text(), requestId=str(uuid4()), starred=True), method="POST")
+
+
+def groups():
+    """The caller shared content with more groups than Authorization is asked for at once."""
+    for view in ("shared", "recent"):
+        assert request("decks?view=" + view, who=other)["items"]
+    print("PASS many shared groups do not end the lists of other members")
+
+
 if __name__ == "__main__":
-    {"abandoned": abandoned, "locked": locked, "prepare": prepare, "readers": lambda: readers(sys.argv[2])}[sys.argv[1]]()
+    {"abandoned": abandoned, "groups": groups, "star": star, "locked": locked, "prepare": prepare, "readers": lambda: readers(sys.argv[2])}[sys.argv[1]]()

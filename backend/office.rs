@@ -80,7 +80,7 @@ impl office::Provider for App {
         let (title,updated_at) = sqlx::query_as(
             "SELECT title,updated_at FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR SHARE")
             .bind(&who.organization_id).bind(id).fetch_optional(&mut **tx).await?.ok_or(office::MISSING)?;
-        let role = sharing::role(self,tx,who,id).await?;
+        let role = sharing::access(self,tx,who,id).await?;
         Ok(office::Resource{id,title,updated_at,role})
     }
 

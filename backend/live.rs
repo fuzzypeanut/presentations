@@ -11,11 +11,12 @@ pub(crate) async fn sync(
     app: &App, who: &Claims, id: Uuid, since: Option<i64>, selection: Option<Selection>,
 ) -> Result<Value, Fault> {
     let tenant = &who.organization_id;
+    let groups = sharing::decide(app,who,id).await?;
     let mut tx = app.db.begin().await?;
     let revision: i64 = sqlx::query_scalar(
         "SELECT revision FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR SHARE",
     ).bind(tenant).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
-    let role = sharing::role(app,&mut tx,who,id).await?;
+    let role = sharing::role(&mut tx,who,id,&groups).await?;
     let since = since.unwrap_or(revision);
     if since<1 || since>revision { return Err(INVALID); }
     if let Some(selection) = selection {
