@@ -110,6 +110,10 @@ Pull requests use the platform revision in `compat/suite.json`. Weekly and manua
 
 Viewers and commenters read only the present presentation. The revision history, earlier versions of a part, removed slides with their discussions, and removed pictures are for the owner and editors, because they can hold content that was removed before the presentation was shared.
 
+## Memory
+
+The service stays within the 384 MiB of its manifest. Parts of a presentation stay text on their way between the editor and PostgreSQL. Only an imported or exported file is checked as a tree, after its values are counted. Before a request loads content, it reserves memory from budgets that all requests share (`backend/json.rs`, the same file as in Documents and Spreadsheets). One member gets at most half of a budget. A request that gets no memory within two seconds is refused with 503 and can be tried again. `tests/limits.py`, which `tests/run-settings.sh` runs, sends the largest accepted requests one by one and at the same time.
+
 ## Settings
 
 The hosted editor keeps each member's editor preferences on the server ([PRD 0071](prds/Done/0071-presentations-settings.md)). Without a choice, the editor follows the workspace theme. After building the images, `tests/run-settings.sh` checks the settings service against PostgreSQL and Authorization, and `tests/settings-browser.mjs` checks migration and offline use in Chromium. The commands are in `.github/workflows/ci.yml`.

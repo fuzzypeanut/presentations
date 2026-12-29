@@ -35,7 +35,7 @@ pub(crate) async fn list(db: &mut PgConnection, org: &str, deck: Uuid, role: &st
     Ok(json!({"items":items}))
 }
 
-pub(crate) async fn apply(db: &mut PgConnection, who: &Claims, owner: Uuid, deck: Uuid, revision: i64, role: &str, comment: Comment) -> Result<&'static str, Fault> {
+pub(crate) async fn apply(db: &mut PgConnection, who: &Claims, deck: Uuid, revision: i64, role: &str, comment: Comment) -> Result<&'static str, Fault> {
     let org = &who.organization_id;
     if role == "viewer" || comment.id.is_nil() { return Err(DENIED); }
     if let Some(resolved) = comment.resolved {
@@ -62,13 +62,12 @@ pub(crate) async fn apply(db: &mut PgConnection, who: &Claims, owner: Uuid, deck
         thread
     } else {
         let slide = comment.slide_id.filter(|value| decks::valid_object_id(value)).ok_or(INVALID)?;
-        let part = delta::part_at(db,org,owner,deck,&format!("slide:{slide}"),revision).await?.ok_or(MISSING)?;
-        if let Some(object) = &comment.object_id {
-            if !part.get("elements").and_then(Value::as_array)
-                .is_some_and(|elements| elements.iter().any(|entry| entry.get("id").and_then(Value::as_str)==Some(object))) {
-                return Err(MISSING);
-            }
-        }
+        let found: Option<bool> = sqlx::query_scalar(
+            "SELECT body IS NOT NULL AND ($5::text IS NULL
+                OR jsonb_path_exists(body,'$.elements[*] ? (@.id == $id)',jsonb_build_object('id',$5::text)))
+             FROM deck_part WHERE organization=$1 AND deck_id=$2 AND part=$3 AND revision<=$4 ORDER BY revision DESC LIMIT 1")
+            .bind(org).bind(deck).bind(format!("slide:{slide}")).bind(revision).bind(&comment.object_id).fetch_optional(&mut *db).await?;
+        if found != Some(true) { return Err(MISSING); }
         (slide,comment.object_id)
     };
     let rows = sqlx::query(

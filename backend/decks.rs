@@ -20,15 +20,17 @@ pub(crate) struct Input {
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct Mutation {
+struct Mutation<'a> {
     operation: String,
     id: Uuid,
     request_id: Uuid,
     title: Option<String>,
     slide_count: Option<i32>,
-    parts: Option<Vec<Part>>,
+    #[serde(borrow, default, deserialize_with = "json::at_most::<_, _, 128>")]
+    parts: Vec<Part<'a>>,
     source: Option<Uuid>,
-    grant: Option<Value>,
+    #[serde(borrow)]
+    grant: Option<&'a RawValue>,
     comment: Option<review::Comment>,
     starred: Option<bool>,
     restore: Option<i64>,
@@ -36,11 +38,16 @@ struct Mutation {
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Part {
+struct Part<'a> {
     key: String,
-    body: Option<Value>,
-    objects: Option<Vec<delta::ObjectUpdate>>,
+    #[serde(borrow)]
+    body: Option<&'a RawValue>,
+    #[serde(borrow)]
+    objects: Option<Objects<'a>>,
 }
+
+#[derive(Deserialize)]
+struct Objects<'a>(#[serde(borrow, deserialize_with = "json::at_most::<_, _, 256>")] Vec<delta::ObjectUpdate<'a>>);
 
 #[derive(Serialize, sqlx::FromRow)]
 #[serde(rename_all = "camelCase")]
@@ -105,13 +112,45 @@ async fn current(db: &mut sqlx::PgConnection, org: &str, owner: Uuid, id: Uuid, 
     if used == Some(true) { Ok(()) } else if at < revision { Err(STALE) } else { Err(MISSING) }
 }
 
-async fn read(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
+/// A stored part. Its revisions never change, so the transaction that checked the access ends before the memory is reserved.
+async fn part(app: &App, who: &Claims, tx: sqlx::Transaction<'_, sqlx::Postgres>, owner: Uuid, id: Uuid, key: &str, at: i64) -> Result<Response, Fault> {
+    let mut tx = tx;
+    let (revision, size): (i64, Option<i32>) = sqlx::query_as(
+        "SELECT revision,body_bytes FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3
+         AND part=$4 AND revision <= $5 ORDER BY revision DESC LIMIT 1",
+    ).bind(&who.organization_id).bind(owner).bind(id).bind(key).bind(at).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
+    tx.commit().await?;
+    let size = size.ok_or(MISSING)? as usize;
+    let mut memory = json::ANSWERS.reserve(Some(who.sub), size * 2 + 4096).await?;
+    let body: String = sqlx::query_scalar(
+        "SELECT body::text FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3 AND part=$4 AND revision=$5",
+    ).bind(&who.organization_id).bind(owner).bind(id).bind(key).bind(revision).fetch_optional(&app.db).await?.ok_or(MISSING)?;
+    memory.keep(size + 4096);
+    Ok(([(header::CONTENT_TYPE, "application/json")], json::answer([body], memory)).into_response())
+}
+
+async fn read(app: &App, who: &Claims, input: Input) -> Result<Response, Fault> {
+    if let (Some(id), Some(key), None | Some(false), None | Some(false), None) = (input.id, &input.part, input.sync, input.draft_key, &input.comments) {
+        if !valid_key(key) { return Err(INVALID); }
+        let mut tx = app.db.begin().await?;
+        let (owner, revision): (Uuid, i64) = sqlx::query_as(
+            "SELECT actor,revision FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR SHARE",
+        ).bind(&who.organization_id).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
+        let role = sharing::role(app, &mut tx, who, id).await?;
+        let at = input.at.unwrap_or(revision);
+        if at < 1 || at > revision { return Err(MISSING); }
+        if !earlier(&role) { current(&mut tx,&who.organization_id,owner,id,key,at,revision).await?; }
+        return part(app, who, tx, owner, id, key, at).await;
+    }
+    Ok(Json(details(app, who, input).await?).into_response())
+}
+
+async fn details(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
     if let Some(id) = input.id {
         if input.sync == Some(true) { return live::sync(app,who,id,input.at,None).await; }
         let mut tx = app.db.begin().await?;
-        let owner: Uuid = sqlx::query_scalar(
-            "SELECT actor FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR SHARE",
-        ).bind(&who.organization_id).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
+        sqlx::query("SELECT id FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR SHARE")
+            .bind(&who.organization_id).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
         let role = sharing::role(app, &mut tx, who, id).await?;
         if input.draft_key == Some(true) {
             if !matches!(role.as_str(), "owner" | "editor") { return Err(DENIED); }
@@ -130,18 +169,6 @@ async fn read(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
         if input.grants == Some(true) {
             if role != "owner" { return Err(MISSING); }
             return sharing::grants(app, &mut tx, who, id).await;
-        }
-        if let Some(key) = input.part {
-            if !valid_key(&key) { return Err(INVALID); }
-            let at = input.at.unwrap_or(deck.revision);
-            if at < 1 || at > deck.revision { return Err(MISSING); }
-            if !earlier(&role) { current(&mut tx,&who.organization_id,owner,id,&key,at,deck.revision).await?; }
-            let data = sqlx::query_scalar::<_, Option<Value>>(
-                "SELECT body FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3
-                 AND part=$4 AND revision <= $5 ORDER BY revision DESC LIMIT 1",
-            ).bind(&who.organization_id).bind(owner).bind(id).bind(key).bind(at)
-             .fetch_optional(&mut *tx).await?.flatten().ok_or(MISSING)?;
-            return Ok(data);
         }
         if input.history == Some(true) {
             if !earlier(&role) { return Err(DENIED); }
@@ -184,7 +211,17 @@ async fn read(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
     Ok(json!({"items":records,"next":next}))
 }
 
+pub(crate) async fn store(db: &mut sqlx::PgConnection, org: &str, owner: Uuid, id: Uuid, key: &str, revision: i64, body: Option<&str>) -> Result<(), Fault> {
+    let size: Option<i32> = sqlx::query_scalar(
+        "INSERT INTO deck_part (organization,actor,deck_id,part,revision,body) VALUES ($1,$2,$3,$4,$5,$6::text::jsonb) RETURNING body_bytes",
+    ).bind(org).bind(owner).bind(id).bind(key).bind(revision).bind(body).fetch_one(db).await?;
+    if size.is_some_and(|size| size as usize > delta::MAX_PART) { return Err(TOO_LARGE); }
+    Ok(())
+}
+
 async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Result<Value, Fault> {
+    // The database writes every number out.
+    if json::scan(&body, &LIMITS)?.written > delta::MAX_PART { return Err(TOO_LARGE); }
     let mutation: Mutation = serde_json::from_slice(&body).map_err(|_| INVALID)?;
     let action = mutation.operation.as_str();
     if !matches!(action, "create" | "save" | "rename" | "delete" | "duplicate" | "share" | "comment" | "star" | "restore")
@@ -200,14 +237,19 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
         || mutation.slide_count.is_some_and(|value| !(1..=1000).contains(&value)) {
         return Err(INVALID);
     }
-    let mut parts = mutation.parts.unwrap_or_default();
+    let parts = mutation.parts;
     let mut keys = std::collections::HashSet::new();
-    if parts.len() > 128 || parts.iter().any(|part| !valid_key(&part.key) || !keys.insert(part.key.clone())) {
+    if parts.iter().any(|part| !valid_key(&part.key) || !keys.insert(part.key.clone())) {
         return Err(INVALID);
     }
     let needs_revision = !matches!(action, "create" | "duplicate" | "share" | "comment" | "star");
     let expected = if needs_revision { Some(revision(headers)?) } else { None };
-    let digest = Sha256::digest([body.as_ref(), &expected.unwrap_or(0).to_be_bytes()].concat());
+    let digest = Sha256::new().chain_update(&body).chain_update(expected.unwrap_or(0).to_be_bytes()).finalize();
+    if parts.iter().any(|part| part.objects.is_some() && (action != "save" || !part.key.starts_with("slide:") || part.body.is_some())) {
+        return Err(INVALID);
+    }
+    let changed: Vec<&str> = parts.iter().filter(|part| part.objects.is_some()).map(|part| part.key.as_str()).collect();
+    let room = delta::room(app, who, mutation.id, body.len(), &changed).await?;
     let mut tx = app.db.begin().await?;
     let org = &who.organization_id;
     sqlx::query("SELECT pg_advisory_xact_lock(hashtextextended($1,0))")
@@ -229,15 +271,15 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
     let mut audited = action;
     let next = if matches!(action, "share"|"comment"|"star") {
         if title.is_some() || !parts.is_empty() || mutation.source.is_some() || mutation.slide_count.is_some() { return Err(INVALID); }
-        let (actual_owner,current): (Uuid,i64) = sqlx::query_as(
-            "SELECT actor,revision FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR UPDATE",
+        let current: i64 = sqlx::query_scalar(
+            "SELECT revision FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted FOR UPDATE",
         ).bind(org).bind(id).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
         let role = sharing::role(app,&mut tx,who,id).await?;
         if let Some(grant) = mutation.grant {
             if role!="owner" { return Err(DENIED); }
-            audited = sharing::grant(app,&mut tx,who,id,&serde_json::to_vec(&grant).map_err(|_|INVALID)?).await?;
+            audited = sharing::grant(app,&mut tx,who,id,grant.get().as_bytes()).await?;
         } else if let Some(comment) = mutation.comment {
-            audited = review::apply(&mut tx,who,actual_owner,id,current,&role,comment).await?;
+            audited = review::apply(&mut tx,who,id,current,&role,comment).await?;
         } else if mutation.starred==Some(true) {
             sqlx::query("INSERT INTO deck_star (organization,deck_id,actor) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING")
                 .bind(org).bind(id).bind(who.sub).execute(&mut *tx).await?;
@@ -258,36 +300,41 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
         let role = sharing::role(app, &mut tx, who, id).await?;
         if role != "owner" && (role != "editor" || !matches!(action,"save"|"restore")) { return Err(DENIED); }
         if expected > current || (current != expected && action != "save") { return Err(STALE); }
-        for part in &mut parts {
-            if let Some(objects) = part.objects.take() {
-                if !part.key.starts_with("slide:") || part.body.is_some() { return Err(INVALID); }
-                let base = delta::part_at(&mut tx,org,owner,id,&part.key,expected).await?.ok_or(STALE)?;
-                let head = delta::part_at(&mut tx,org,owner,id,&part.key,current).await?.ok_or(STALE)?;
-                part.body = Some(delta::merge_objects(base,head,objects)?);
-            } else if current != expected {
-                let base = delta::part_at(&mut tx,org,owner,id,&part.key,expected).await?;
-                let head = delta::part_at(&mut tx,org,owner,id,&part.key,current).await?;
-                if base != head { return Err(STALE); }
-            }
+        for part in &parts {
+            if part.objects.is_some() || current == expected { continue; }
+            let same: bool = sqlx::query_scalar(
+                "WITH saved AS (SELECT revision,body FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3 AND part=$4)
+                 SELECT (SELECT body FROM saved WHERE revision<=$5 ORDER BY revision DESC LIMIT 1)
+                     IS NOT DISTINCT FROM (SELECT body FROM saved WHERE revision<=$6 ORDER BY revision DESC LIMIT 1)",
+            ).bind(org).bind(owner).bind(id).bind(&part.key).bind(expected).bind(current).fetch_one(&mut *tx).await?;
+            if !same { return Err(STALE); }
         }
         if current != expected && (title.is_some() || mutation.slide_count.is_some())
             && !keys.contains("meta") { return Err(STALE); }
         if action == "rename" {
-            let mut meta = delta::part_at(&mut tx,org,owner,id,"meta",current).await?.ok_or(MISSING)?;
-            meta.as_object_mut().ok_or(INVALID)?.insert("title".into(), json!(title));
-            parts.push(Part {key:"meta".into(), body:Some(meta), objects:None});
+            let renamed = sqlx::query(
+                "INSERT INTO deck_part (organization,actor,deck_id,part,revision,body)
+                 SELECT organization,actor,deck_id,part,$5,jsonb_set(body,'{title}',to_jsonb($6::text)) FROM (
+                     SELECT * FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3 AND part='meta' AND revision<=$4
+                     ORDER BY revision DESC LIMIT 1) meta
+                 WHERE jsonb_typeof(body)='object'",
+            ).bind(org).bind(owner).bind(id).bind(current).bind(current+1).bind(title).execute(&mut *tx).await?;
+            if renamed.rows_affected() != 1 { return Err(MISSING); }
         }
         if let Some(target) = mutation.restore {
             if target<1 || target>current || !parts.is_empty() || title.is_some() || mutation.slide_count.is_some() {
                 return Err(INVALID);
             }
-            let meta = delta::part_at(&mut tx,org,owner,id,"meta",target).await?.ok_or(MISSING)?;
-            let count = meta.get("slideIds").and_then(Value::as_array).map(Vec::len)
-                .filter(|count| (1..=1000).contains(count)).ok_or(INVALID)?;
-            let original = meta.get("title").and_then(Value::as_str)
-                .filter(|title| !title.is_empty() && title.chars().count()<=160).ok_or(INVALID)?;
+            let (count, original): (Option<i32>, Option<String>) = sqlx::query_as(
+                "SELECT CASE WHEN jsonb_typeof(body->'slideIds')='array' THEN jsonb_array_length(body->'slideIds') END,
+                     CASE WHEN jsonb_typeof(body->'title')='string' THEN body->>'title' END
+                 FROM deck_part WHERE organization=$1 AND actor=$2 AND deck_id=$3 AND part='meta' AND revision<=$4
+                 ORDER BY revision DESC LIMIT 1",
+            ).bind(org).bind(owner).bind(id).bind(target).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
+            let count = count.filter(|count| (1..=1000).contains(count)).ok_or(INVALID)?;
+            let original = original.filter(|title| !title.is_empty() && title.chars().count()<=160).ok_or(INVALID)?;
             sqlx::query("UPDATE deck SET title=$4,slide_count=$5 WHERE organization=$1 AND actor=$2 AND id=$3")
-                .bind(org).bind(owner).bind(id).bind(original).bind(count as i32).execute(&mut *tx).await?;
+                .bind(org).bind(owner).bind(id).bind(original).bind(count).execute(&mut *tx).await?;
             sqlx::query(
                 "INSERT INTO deck_part (organization,actor,deck_id,part,revision,body)
                  SELECT $1,$2,$3,head.part,$5,old.body
@@ -315,7 +362,7 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
             ).bind(org).bind(who.sub).bind(source).fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
             Some((source, rev, count))
         } else {
-            if mutation.source.is_some() || !keys.contains("meta") || parts.iter().any(|part| part.objects.is_some()) {
+            if mutation.source.is_some() || !keys.contains("meta") {
                 return Err(INVALID);
             }
             None
@@ -339,9 +386,16 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
         1
     };
     for part in parts {
-        sqlx::query(
-            "INSERT INTO deck_part (organization,actor,deck_id,part,revision,body) VALUES ($1,$2,$3,$4,$5,$6)",
-        ).bind(org).bind(owner).bind(id).bind(part.key).bind(next).bind(part.body).execute(&mut *tx).await?;
+        let merged = match &part.objects {
+            Some(Objects(objects)) => {
+                let base = room.part(&mut tx,org,id,&part.key,expected.ok_or(INVALID)?).await?;
+                let head = room.part(&mut tx,org,id,&part.key,next-1).await?;
+                Some(delta::merge_objects(&base,&head,objects)?)
+            }
+            None => None,
+        };
+        let body = merged.as_deref().or(part.body.map(RawValue::get));
+        store(&mut tx,org,owner,id,&part.key,next,body).await?;
     }
     sqlx::query(
         "INSERT INTO deck_mutation (organization,actor,request_id,digest,deck_id,action,revision)
@@ -354,16 +408,16 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
 
 pub(crate) async fn serve(
     State(app): State<Arc<App>>, Query(input): Query<Input>, method: Method, headers: HeaderMap, payload: Bytes,
-) -> Result<Json<Value>, Fault> {
+) -> Result<Response, Fault> {
     let who = actor(&app, &headers).await?;
     if method == Method::GET {
-        Ok(Json(read(&app, &who, input).await?))
+        read(&app, &who, input).await
     } else if method == Method::POST && input.sync==Some(true) {
         if payload.len()>8192 { return Err(INVALID); }
         let selection=serde_json::from_slice(&payload).map_err(|_|INVALID)?;
-        Ok(Json(live::sync(&app,&who,input.id.ok_or(INVALID)?,input.at,Some(selection)).await?))
+        Ok(Json(live::sync(&app,&who,input.id.ok_or(INVALID)?,input.at,Some(selection)).await?).into_response())
     } else if method == Method::POST {
-        Ok(Json(write(&app, &who, &headers, payload).await?))
+        Ok(Json(write(&app, &who, &headers, payload).await?).into_response())
     } else {
         Err(Fault(StatusCode::METHOD_NOT_ALLOWED, "METHOD_NOT_ALLOWED", "This method is unavailable."))
     }
