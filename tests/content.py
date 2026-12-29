@@ -1,6 +1,8 @@
 """Presentation content over the real service: who may read what, and in which amounts."""
+from concurrent.futures import ThreadPoolExecutor
 import json
 import sys
+import time
 from uuid import uuid4
 
 from settings import other, request, write, root
@@ -75,5 +77,24 @@ def readers(role):
     print(f"PASS a {role} reads the present presentation, without earlier or removed content")
 
 
+def abandoned():
+    """The caller holds a lock on the table. Eight requests ask for the library, and leave before there is an answer."""
+    def ask(_):
+        try:
+            request("decks", timeout=4)
+        except (OSError, AssertionError):
+            pass
+    with ThreadPoolExecutor(8) as pool:
+        list(pool.map(ask, range(8)))
+
+
+def locked():
+    """The caller holds a lock on the table for longer than the service waits."""
+    started = time.monotonic()
+    request("decks", expected=503)
+    waited = time.monotonic() - started
+    assert waited < 14, waited
+
+
 if __name__ == "__main__":
-    {"prepare": prepare, "readers": lambda: readers(sys.argv[2])}[sys.argv[1]]()
+    {"abandoned": abandoned, "locked": locked, "prepare": prepare, "readers": lambda: readers(sys.argv[2])}[sys.argv[1]]()
