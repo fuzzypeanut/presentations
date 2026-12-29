@@ -218,7 +218,8 @@ it.each([['PPTX', exportPptx, importPptx, 'ppt/media/image1.png'], ['ODP', expor
     };
     const jpeg = '\xff\xd8\xff\xc0\0\x0b\x08\0\x05\0\x07\x01\x01\x11\0\xff\xd9';
     for (const [content, mime] of [[jpeg, 'image/jpeg'], ['GIF89a\x07\0\x05\0', 'image/gif'], ['RIFF\0\0\0\0WEBPVP8 ', 'image/webp'],
-      ['BM\0\0', 'image/bmp'], ['<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml']]) {
+      ['BM\0\0', 'image/bmp'], ['\0\0\0\x1cftypavif', 'image/png'], ['\0\0\0\x1cftypavis', 'image/png'], ['\0\0\x01\0\x01\0', 'image/png'],
+      ['<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml']]) {
       const { doc: imported, issues } = await load(content);
       const [asset] = Object.values(imported.assets);
       expect([asset.mime, asset.data]).toEqual([mime, `data:${mime};base64,${btoa(content)}`]);

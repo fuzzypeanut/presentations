@@ -119,13 +119,15 @@ export function mimeFromName(name: string): string {
 
 const starts = (b: Uint8Array, signature: string, at = 0) => [...signature].every((c, i) => b[at + i] === c.charCodeAt(0));
 
-/** The type of a picture from its first bytes, because file names can be wrong. The service checks the same signatures. */
+/** The type of a picture from its first bytes, because file names can be wrong. The service checks the signatures of PNG to BMP. */
 function mimeFromBytes(b: Uint8Array): string | null {
   if (starts(b, '\x89PNG\r\n\x1a\n')) return 'image/png';
   if (starts(b, '\xff\xd8\xff')) return 'image/jpeg';
   if (starts(b, 'GIF87a') || starts(b, 'GIF89a')) return 'image/gif';
   if (starts(b, 'RIFF') && starts(b, 'WEBP', 8)) return 'image/webp';
   if (starts(b, 'BM')) return 'image/bmp';
+  // AVIF and ICO have no type of their own here. Browsers go by the bytes and show them under this one.
+  if (starts(b, 'ftypavif', 4) || starts(b, 'ftypavis', 4) || starts(b, '\0\0\x01\0')) return 'image/png';
   if (starts(b, 'II*\0') || starts(b, 'MM\0*')) return 'image/tiff';
   if (starts(b, '\x01\0\0\0') && starts(b, ' EMF', 40)) return 'image/x-emf';
   if (starts(b, '\xd7\xcd\xc6\x9a')) return 'image/x-wmf';
