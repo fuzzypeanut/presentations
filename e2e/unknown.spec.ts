@@ -35,7 +35,7 @@ async function openLater(app: Page) {
   presentation.slides[0].elements.push(clip);
   presentation.slides[0].audio = { loop: true };
   presentation.slides[0].animations = [{ id: 'later', elementId: 'clip', effect: 'morph', trigger: 'click', duration: 100, delay: 0 }];
-  presentation.assets.movie = { id: 'movie', mime: 'video/mp4', data: 'data:video/mp4;base64,AAAA' };
+  presentation.assets.movie = { id: 'movie', mime: 'video/webm', data: 'data:video/webm;codecs=vp9,opus;base64,AAAA' };
   const content = { format: 'fuzzypeanut-presentation', version: 1, presentation };
   await openFile(app, content);
   await expect(placeholder(app)).toBeVisible();
@@ -95,6 +95,19 @@ test.describe('content of a later release', () => {
     const edited = await read();
     expect([edited.columns, edited.paragraphs[0].hanging, edited.paragraphs[0].runs[0].spacing]).toEqual([2, 3, 1.5]);
     expect((await stored(app))[0]).toEqual([clip]);
+  });
+
+  test('a picture with a file of another kind is not shown, also while it is cropped', async ({ app }) => {
+    const { content, untouched } = await openLater(app);
+    const presentation = structuredClone(content.presentation);
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><image href="https://example.test/x.png"/></svg>';
+    presentation.assets.drawing = { id: 'drawing', mime: 'image/svg+xml', data: 'data:image/svg+xml;base64,' + Buffer.from(svg).toString('base64') };
+    presentation.slides[0].elements.push({ id: 'vector', type: 'image', x: 0, y: 0, w: 200, h: 100, assetId: 'drawing' });
+    await openFile(app, { ...content, presentation: { ...presentation, id: 'vector' } });
+    await expect.poll(() => ed(app, (e) => e.doc.id)).toBe('vector');
+    await app.evaluate(() => { const e = (globalThis as any).__fpEditor; e.select(['vector']); e.cropping = 'vector'; });
+    await expect(app.locator('.crop-ghost')).toHaveCSS('background-image', 'none');
+    await untouched();
   });
 
   test('is left out of the slideshow and the presenter view, which go on', async ({ app }) => {

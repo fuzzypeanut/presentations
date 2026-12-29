@@ -403,7 +403,7 @@ export async function exportOdp(source: Presentation): Promise<{ data: Uint8Arra
   let animated = 0;
   const pages = doc.slides.map((s, i) => {
     ctx.slideNo = i + 1;
-    const t = s.transition.type !== 'none' ? ` presentation:transition-type="manual" presentation:transition-speed="${s.transition.duration <= 400 ? 'fast' : s.transition.duration <= 800 ? 'medium' : 'slow'}" smil:dur="${s.transition.duration / 1000}s" ${TRANS[s.transition.type] ?? ''}` : '';
+    const t = s.transition.type !== 'none' ? ` presentation:transition-type="manual" presentation:transition-speed="${s.transition.duration <= 400 ? 'fast' : s.transition.duration <= 800 ? 'medium' : 'slow'}" smil:dur="${s.transition.duration / 1000}s" ${TRANS[s.transition.type]}` : '';
     const dp = ctx.page.get(`<style:drawing-page-properties${s.background ? bgProps(s.background, ctx) : ''} presentation:visibility="${s.hidden ? 'hidden' : 'visible'}" presentation:background-visible="true" presentation:background-objects-visible="true"${t}/>`);
     animated += s.animations.length;
     const ids = objectIds(s.elements, `s${i + 1}`);

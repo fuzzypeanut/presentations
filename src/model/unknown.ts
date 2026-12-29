@@ -4,8 +4,10 @@
  */
 import type { FidelityIssue } from '../adapters/interfaces';
 import type { Rect } from './geometry';
-import type { Presentation, SlideElement, UnknownElement } from './types';
-import { isEmbeddedRaster } from './util';
+import { TRANSITION_LABELS } from './animation';
+import { SHAPE_KINDS } from './types';
+import type { Layout, Master, Presentation, Slide, SlideElement, TextBody, UnknownElement } from './types';
+import { deepClone, isEmbeddedRaster } from './util';
 
 const KNOWN = ['shape', 'image', 'line', 'table', 'chart'];
 
@@ -19,18 +21,65 @@ export function unknownBox(e: UnknownElement): Rect {
   return { x: number(e.x, 0), y: number(e.y, 0), w: Math.max(0, number(e.w, 200)), h: Math.max(0, number(e.h, 100)) };
 }
 
-/** The part of a document that can be exported to another format, and a report of what is left out. */
+const ARROWS = ['none', 'arrow', 'triangle', 'oval', 'diamond'];
+
+/** The part of a document that can be exported to another format, and a report of what is left out or replaced. */
 export function withoutUnknown(doc: Presentation): { doc: Presentation; issues: FidelityIssue[] } {
   const issues: FidelityIssue[] = [];
-  const report = (count: number, slide?: number) => {
-    if (count) issues.push({ severity: 'loss', feature: 'Unknown objects', slide,
-      detail: `${count} object(s) ${slide ? '' : 'of layouts or masters '}that this version of Presentations cannot read left out.` });
-  };
-  const known = <T extends { elements: SlideElement[] }>(list: T[]) => list.map((item) =>
-    item.elements.some(isUnknown) ? { ...item, elements: item.elements.filter((e) => !isUnknown(e)) } : item);
-  const count = (list: { elements: SlideElement[] }[]) => list.reduce((sum, item) => sum + item.elements.filter(isUnknown).length, 0);
-  doc.slides.forEach((slide, i) => report(count([slide]), i + 1));
-  report(count([...doc.layouts, ...doc.masters]));
   const assets = Object.fromEntries(Object.entries(doc.assets).filter(([, asset]) => isEmbeddedRaster(asset.data)));
-  return { doc: { ...doc, slides: known(doc.slides), layouts: known(doc.layouts), masters: known(doc.masters), assets }, issues };
+
+  function read<T extends Slide | Layout | Master>(stored: T[], slide?: number): T[] {
+    const pages = deepClone(stored);
+    const where = slide ? '' : ' of layouts or masters';
+    const replaced = new Set<string>();
+    let objects = 0;
+    let pictures = 0;
+    /** Replaces a value of a later release by the default. The writers have no form for it. */
+    const known = (owner: any, key: string, values: readonly unknown[], fallback: unknown, name: string) => {
+      if (values.includes(owner[key])) return;
+      if (owner[key] !== undefined && owner[key] !== null) replaced.add(name);
+      owner[key] = fallback;
+    };
+    const text = (body: TextBody) => {
+      known(body, 'vAlign', ['top', 'middle', 'bottom'], 'top', 'vertical alignment');
+      known(body, 'autofit', ['none', 'shrink', 'resize'], 'none', 'text fitting');
+      for (const paragraph of body.paragraphs) {
+        known(paragraph, 'align', ['left', 'center', 'right', 'justify'], undefined, 'text alignment');
+        known(paragraph, 'list', ['bullet', 'number'], undefined, 'list');
+      }
+    };
+    for (const page of pages) {
+      if (page.background?.image && !Object.hasOwn(assets, page.background.image)) {
+        page.background.image = null;
+        pictures++;
+      }
+      if ('transition' in page) known(page.transition, 'type', Object.keys(TRANSITION_LABELS), 'none', 'transition');
+      page.elements = page.elements.filter((e) => {
+        if (isUnknown(e)) return void objects++;
+        if (e.type === 'image' && !Object.hasOwn(assets, e.assetId)) return void pictures++;
+        known(e, 'placeholder', ['title', 'subtitle', 'body'], undefined, 'placeholder');
+        if (e.type === 'shape') {
+          known(e, 'shape', SHAPE_KINDS, 'rect', 'shape');
+          text(e.text);
+        } else if (e.type === 'line') {
+          known(e, 'startArrow', ARROWS, 'none', 'arrow');
+          known(e, 'endArrow', ARROWS, 'none', 'arrow');
+          if (e.connector) known(e.connector, 'kind', ['straight', 'elbow'], 'straight', 'connector');
+        } else if (e.type === 'table') e.rows.forEach((row) => row.cells.forEach((cell) => text(cell.text)));
+        else if (e.type === 'chart') known(e, 'chartType', ['column', 'bar', 'line', 'pie'], 'column', 'chart type');
+        if ('stroke' in e) known(e.stroke, 'dash', ['solid', 'dash', 'dot', 'dashDot'], 'solid', 'line dash');
+        return true;
+      });
+    }
+    const report = (feature: string, detail: string) => issues.push({ severity: 'loss', feature, detail, slide });
+    if (objects) report('Unknown objects', `${objects} object(s)${where} that this version of Presentations cannot read left out.`);
+    if (pictures) report('Image format', `${pictures} picture(s)${where} without an image that this version of Presentations can show left out.`);
+    if (replaced.size) report('Unknown formatting', `Kinds${where} that this version of Presentations cannot read were replaced by the default: ${[...replaced].join(', ')}.`);
+    return pages;
+  }
+
+  const slides = doc.slides.flatMap((slide, i) => read([slide], i + 1));
+  const pages = read<Layout | Master>([...doc.layouts, ...doc.masters]);
+  const layouts = pages.slice(0, doc.layouts.length) as Layout[];
+  return { doc: { ...doc, slides, layouts, masters: pages.slice(doc.layouts.length) as Master[], assets }, issues };
 }

@@ -246,7 +246,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     if (reset || keys.some(key => !key.startsWith('slide:'))) return this.load(id, String(revision));
     return {...previous, slides: await Promise.all(previous.slides.map(slide =>
       keys.includes('slide:' + slide.id) ? this.part<Slide>(id, 'slide:' + slide.id, revision)
-        .then(part => normalizeSlide(inspect(part), previous.layouts)) : slide))};
+        .then(part => normalizeSlide(inspect(part, 3), previous.layouts)) : slide))};
   }
 
   /** Reads what members stored since the last observed revision, without changing what the editor shows. */

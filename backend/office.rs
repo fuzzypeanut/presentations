@@ -6,6 +6,8 @@ use std::collections::{HashMap, HashSet};
 
 const ASSET_BLOCK: usize = 900_000;
 const CONTRACT_LIMIT: usize = office::MAX_BYTES as usize;
+/// The editor has the same limit (`maxDepth` in serialize.ts).
+const MAX_DEPTH: usize = 100;
 const NEWER: office::Fault = office::Fault(StatusCode::UNPROCESSABLE_ENTITY, "IMPORT_FAILED",
     "This file was made with a newer version of Presentations, which this version cannot read.");
 
@@ -200,6 +202,14 @@ fn identity(value: &Value) -> Result<&str,office::Fault> {
     value["id"].as_str().filter(|id|decks::valid_object_id(id)).ok_or(office::FAILED)
 }
 
+fn within(value: &Value, levels: usize) -> bool {
+    match value {
+        Value::Array(items) => levels>0 && items.iter().all(|item|within(item,levels-1)),
+        Value::Object(fields) => levels>0 && fields.values().all(|item|within(item,levels-1)),
+        _ => true,
+    }
+}
+
 fn optional_number(node: &Value, key: &str) -> bool {
     node.get(key).is_none_or(Value::is_number)
 }
@@ -224,9 +234,9 @@ fn safe_palette(theme: &Value) -> bool {
 }
 
 /// Checks everything that this release reads. Unknown fields, objects and embedded files of a later release are kept as they
-/// are. The JSON parser limits their depth, `collection` their number and the callers their size.
+/// are. `MAX_DEPTH` limits their depth, `collection` their number and the callers their size.
 fn validate(deck: &Value) -> Result<(),office::Fault> {
-    if deck["schema"] != 1 || !safe_palette(&deck["theme"])
+    if !within(deck,MAX_DEPTH) || deck["schema"] != 1 || !safe_palette(&deck["theme"])
         || !["x","y"].iter().all(|key|collection(&deck["guides"][key]).is_ok_and(|items|items.iter().all(Value::is_number)))
         || !["w","h"].iter().all(|key|
         deck["size"][key].as_f64().is_some_and(|value|(1.0..=10000.0).contains(&value))) {
@@ -364,7 +374,7 @@ mod tests {
         deck["sections"] = json!([{"name":"Start"}]);
         deck["slides"][0]["audio"] = json!({"assetId":"song"});
         deck["slides"][0]["elements"] = json!([{"id":"clip","type":"video","x":"later","caption":"<script>","source":{"assetId":"movie"}}]);
-        deck["assets"]["movie"] = json!({"id":"movie","mime":"video/mp4","data":"data:video/mp4;codecs=later;base64,AAAA","length":3});
+        deck["assets"]["movie"] = json!({"id":"movie","mime":"video/mp4","data":"data:video/mp4;codecs=vp9,opus;base64,AAAA","length":3});
         validate(&deck).unwrap();
         let parts: HashMap<_,_> = split(deck.clone()).unwrap().1.into_iter().collect();
         assert_eq!(parts["slide:first"],deck["slides"][0]);
@@ -385,6 +395,18 @@ mod tests {
         refused("/assets/movie/data",json!("https://example.test/movie.mp4"));
         refused("/assets/movie/data",json!("data:image/png;base64,AAAA"));
         refused("/schema",json!(2));
+        for data in ["data:video/mp4;base64,AAA","data:video/mp4;base64,AB==","data:video/mp4,AAAA",""] {
+            refused("/assets/movie/data",json!(data));
+        }
+        let mut empty = deck.clone();
+        empty["assets"]["movie"]["data"] = json!("data:video/mp4;base64,");
+        validate(&empty).unwrap();
+        // The deck itself is one of the levels.
+        let nested = |levels| (0..levels).fold(json!(1),|value,_|json!([value]));
+        let mut deep = deck.clone();
+        deep["sections"] = nested(MAX_DEPTH-1);
+        validate(&deep).unwrap();
+        refused("/sections",nested(MAX_DEPTH));
         // Neither a picture nor a background can show a file that is not an image.
         refused("/slides/0/background",json!({"color":"#ffffff","image":"movie"}));
         refused("/slides/0/elements/0",json!({"id":"p","type":"image","x":0,"y":0,"w":1,"h":1,"rotation":0,"opacity":1,"stroke":{"width":1},"assetId":"movie"}));

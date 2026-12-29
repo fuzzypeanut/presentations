@@ -8,7 +8,6 @@ import type {
   ArrowKind, Background, ChartElement, ColorRef, DashKind, ImageElement, Layout, LineElement, Paragraph, Presentation,
   RunStyle, ShapeElement, Slide, SlideElement, TableElement, TextBody, TransitionKind,
 } from '../../model/types';
-import { SHAPE_KINDS } from '../../model/types';
 import type { FidelityIssue } from '../../adapters/interfaces';
 import { dataUrlToBytes, esc, extFromMime, toEmu } from '../xml';
 import { pieColor } from '../../model/chart';
@@ -194,7 +193,7 @@ function phXml(e: SlideElement, phIndex: Map<string, number>): string {
 function shapeXml(e: ShapeElement, ctx: Ctx, ph: Map<string, number>): string {
   const op = e.opacity ?? 1;
   return `<p:sp><p:nvSpPr>${cNvPr(e, ctx, e.textBox ? 'TextBox' : 'Shape')}<p:cNvSpPr${e.textBox ? ' txBox="1"' : ''}/>${phXml(e, ph)}</p:nvSpPr>` +
-    `<p:spPr>${xfrm(e)}<a:prstGeom prst="${SHAPE_KINDS.includes(e.shape) ? e.shape : 'rect'}"><a:avLst/></a:prstGeom>${solid(e.fill, op)}${lnXml(e.stroke.color, e.stroke.width, e.stroke.dash, op)}</p:spPr>` +
+    `<p:spPr>${xfrm(e)}<a:prstGeom prst="${e.shape}"><a:avLst/></a:prstGeom>${solid(e.fill, op)}${lnXml(e.stroke.color, e.stroke.width, e.stroke.dash, op)}</p:spPr>` +
     `<p:txBody>${bodyPr(e.text)}<a:lstStyle/>${paragraphsXml(e.text, ctx, op)}</p:txBody></p:sp>`;
 }
 
@@ -444,7 +443,7 @@ function transitionXml(t: Slide['transition']): string {
   const inner: Record<Exclude<TransitionKind, 'none'>, string> = {
     fade: '<p:fade/>', slide: '<p:cover dir="l"/>', push: '<p:push dir="l"/>', wipe: '<p:wipe dir="r"/>', zoom: '<p:zoom/>', cover: '<p:cover dir="u"/>',
   };
-  return `<p:transition spd="${spd}">${inner[t.type] ?? ''}</p:transition>`;
+  return `<p:transition spd="${spd}">${inner[t.type]}</p:transition>`;
 }
 
 function themeXml(doc: Presentation, name = doc.theme.name): string {

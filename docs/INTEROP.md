@@ -114,13 +114,22 @@ release keeps them unchanged through editing, saving and export to this format:
   slide size does not move or scale it.
 - A slideshow, a preview and a print leave it out. PPTX, ODP and PDF exports
   leave it out and list it in the report.
+- An unknown kind of shape, line, chart, text setting or transition is exported
+  as the default. A picture or background without an image that this release can
+  show is left out. The report of a PPTX, ODP or PDF export lists both.
 - Embedded files of unknown kinds are kept while anything refers to them. They
-  are never shown. Assets that are addresses are removed, as before.
-- Unknown content is never rendered or fetched. It may be nested 100 levels
-  deep, with at most 1000 unknown objects on a slide.
+  are never shown. Assets that are web addresses are removed, as before.
+- Unknown objects and files are never rendered, and nothing in unknown content
+  is fetched. Unknown fields of a text do reach the page: the editor keeps them,
+  escaped, in the `data-r` attribute of the text, and only reads them back.
+- The editor and the service allow 100 levels of nesting. A slide can have at
+  most 1000 unknown objects.
 
 A file is refused, and nothing is changed, when its version is newer, or when
-it has an object without an id and type of its own, by which it could be kept.
+it has something that could not be kept: an object without a type or an id of its
+own, an id that is not 1 to 100 letters, digits, `-` and `_`, or an embedded file
+that is damaged or larger than 24 MiB. A stored presentation with such content
+opens for viewing only.
 A release that changes what existing fields mean must therefore raise the file
 version and `schema`.
 

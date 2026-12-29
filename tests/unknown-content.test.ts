@@ -3,7 +3,7 @@ import JSZip from 'jszip';
 import * as C from '../src/model/commands';
 import { History, execute } from '../src/model/history';
 import { createImage, createLine, createPresentation, createShape, createTable, createTextBox } from '../src/model/defaults';
-import { deserialize, FILE_MAGIC, pruneAssets, serialize } from '../src/model/serialize';
+import { deserialize, FILE_MAGIC, incomplete, normalize, pruneAssets, serialize } from '../src/model/serialize';
 import { applyRunStyle } from '../src/model/text';
 import { buildSteps, hiddenAfter } from '../src/model/animation';
 import { exportPptx } from '../src/io/pptx/export';
@@ -38,7 +38,7 @@ function later(): any {
   doc.layouts[0].footer = 'Later';
   doc.masters[0].elements.push({ ...clip, id: 'master-clip' });
   doc.assets = {
-    movie: { id: 'movie', mime: 'video/mp4', data: 'data:video/mp4;base64,AAAA', codec: 'later' },
+    movie: { id: 'movie', mime: 'video/webm', data: 'data:video/webm;codecs=vp9,opus;base64,AAAA', codec: 'later' },
     song: { id: 'song', mime: 'audio/ogg', data: 'data:audio/ogg;base64,AAAA' },
     picture: { id: 'picture', mime: 'image/png', data: PNG, w: 1, h: 1, licence: 'later' },
   };
@@ -144,6 +144,34 @@ describe('content of a later release', () => {
   });
 });
 
+describe('known objects with settings of a later release', () => {
+  it('are exported with defaults, which the report says', async () => {
+    const doc = later();
+    doc.assets.drawing = { id: 'drawing', mime: 'image/svg+xml', data: 'data:image/svg+xml;base64,PHN2Zy8+' };
+    const shape: any = { ...createShape('rect', 0, 0, 10, 10), id: 'cloud', shape: 'cloud', placeholder: 'media' };
+    shape.stroke = { color: '#000000', width: 1, dash: 'wave' };
+    shape.text.vAlign = 'baseline';
+    shape.text.paragraphs[0].align = 'start';
+    const line: any = { ...createLine(0, 0, 9, 9), id: 'line', startArrow: 'star', endArrow: 'triangle' };
+    doc.slides[0].elements = [shape, line, { ...createImage('drawing', 0, 0, 10, 10), id: 'vector' }];
+    doc.slides[0].background = { color: '#ffffff', image: 'drawing' };
+    doc.slides[0].transition.type = 'morph';
+    const read = open(doc);
+    const before = copy(read);
+    for (const [write, part] of [[exportPptx, 'ppt/slides/slide1.xml'], [exportOdp, 'content.xml']] as const) {
+      const { data, issues } = await write(read);
+      expect(issues).toContainEqual(expect.objectContaining({ severity: 'loss', feature: 'Unknown formatting', slide: 1,
+        detail: expect.stringContaining('transition, placeholder, shape, vertical alignment, text alignment, line dash, arrow.') }));
+      expect(issues).toContainEqual(expect.objectContaining({ severity: 'loss', feature: 'Image format', slide: 1, detail: expect.stringContaining('2 picture(s)') }));
+      const xml = await (await JSZip.loadAsync(data)).file(part)!.async('string');
+      expect(xml).not.toMatch(/undefined|cloud|wave|morph/);
+    }
+    expect(read).toEqual(before);
+    const { issues } = await exportPptx(createPresentation());
+    expect(issues.some((issue) => /Unknown|Image/.test(issue.feature))).toBe(false);
+  });
+});
+
 describe('files that this release cannot read safely', () => {
   it('refuses a newer version', () => {
     expect(() => deserialize(file(later(), 2))).toThrow('newer version');
@@ -153,16 +181,46 @@ describe('files that this release cannot read safely', () => {
 
   it('refuses objects that could not be kept', () => {
     const add = (...elements: unknown[]) => () => { const doc = later(); doc.slides[0].elements.push(...elements); return open(doc); };
-    for (const element of [null, { type: 'video' }, { id: 'x' }, { id: 7, type: 'video' }, { id: 'x', type: {} }, { ...clip, id: 'box' }]) {
+    for (const element of [null, { type: 'video' }, { id: 'x' }, { id: 7, type: 'video' }, { id: 'x', type: {} }, { ...clip, id: 'box' }, { ...clip, id: 'a b' }, { ...clip, id: 'x'.repeat(101) },
+      { ...createShape('rect', 0, 0, 1, 1), id: 'a.b' }, { ...createShape('rect', 0, 0, 1, 1), id: 'grid' }]) {
       expect(add(element), JSON.stringify(element)).toThrow('could not be read');
     }
+  });
+
+  it('refuses embedded files that could not be kept, and ids that the service refuses', () => {
+    const asset = (value: any, id = 'movie') => () => { const doc = later(); doc.assets[id] = value; return open(doc); };
+    const video = (data: any) => ({ id: 'movie', mime: 'video/webm', data });
+    for (const data of ['data:video/webm;codecs="vp9, opus";x;base64,AAA=', 'data:video/webm;base64,', 'data:;base64,AA==']) {
+      expect(asset(video(data))().assets.movie, data).toEqual(video(data));
+    }
+    const large = 'data:video/webm;base64,' + 'A'.repeat(24 * 1024 * 1024);
+    expect(asset(video(large.slice(0, -24)))().assets.movie.data).toHaveLength(24 * 1024 * 1024 - 1);
+    for (const data of [undefined, '', 7, 'data:video/webm,x', 'data:video/webm;base64,AAA', 'data:video/webm;base64,AB==', 'data:image/png;base64,', 'blob:x', large]) {
+      expect(asset(video(data)), String(data).slice(0, 40)).toThrow('could not be read');
+    }
+    for (const value of [null, { id: 'movie', data: 'data:video/webm;base64,AAAA' }, { ...video('data:video/webm;base64,AAAA'), mime: 'image/png' }]) {
+      expect(asset(value)).toThrow('could not be read');
+    }
+    expect(asset(video('data:video/webm;base64,AAAA'), 'a b')).toThrow('could not be read');
+    for (const list of ['slides', 'layouts', 'masters']) {
+      const doc = later();
+      doc[list].push({ ...doc[list][0] });
+      expect(() => open(doc), list).toThrow('could not be read');
+      doc[list].at(-1).id = 'a b';
+      expect(() => open(doc), list).toThrow('could not be read');
+    }
+    // A stored presentation opens for viewing only.
+    expect([incomplete(normalize(later())), incomplete(normalize({ ...later(), assets: { movie: video('') } }))]).toEqual([false, true]);
   });
 
   it('limits the depth and the number of unknown content', () => {
     const nested = (depth: number) => { let value: any = 1; while (depth--) value = [value]; return value; };
     const doc = later();
-    doc.slides[0].elements[1] = { ...clip, tree: nested(60) };
+    doc.slides[0].elements[1] = { ...clip, tree: nested(95) };
     expect(stored(open(doc))).toEqual(doc.slides[0].elements[1]);
+    // Presentation, slides, slide, elements and object are five of the 100 levels.
+    doc.slides[0].elements[1].tree = nested(96);
+    expect(() => open(doc)).toThrow('nested too deeply');
     for (const place of [(d: any) => (d.slides[0].elements[1] = { ...clip, tree: nested(200) }), (d: any) => (d.sections = nested(50_000))]) {
       const deep = later();
       place(deep);

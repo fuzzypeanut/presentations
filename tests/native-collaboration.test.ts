@@ -144,8 +144,8 @@ describe('hosted collaboration', () => {
     server.revision++;
     server.put(key, { ...slide, audio: 'song', elements: [clip, ...slide.elements] });
     server.put('meta', { ...server.at('meta'), sections: [1], assetIds: ['movie'] });
-    server.put('asset:movie', { id: 'movie', mime: 'video/mp4', chunks: 1 });
-    server.put('chunk:movie:0', 'data:video/mp4;base64,AAAA');
+    server.put('asset:movie', { id: 'movie', mime: 'video/webm', chunks: 1 });
+    server.put('chunk:movie:0', 'data:video/webm;codecs=vp9,opus;base64,AAAA');
     const [mine, theirs] = [await ana.load(id), await ben.load(id)];
     expect([ana.unreadable(id), 'slideIds' in mine, server.revision]).toEqual([false, false, 2]);
 
@@ -166,6 +166,13 @@ describe('hosted collaboration', () => {
     expect(server.at(key)).toMatchObject({ audio: 'song', notes: 'Ben', elements: [changed, { name: 'Ana' }, {}, { id: 'added' }] });
     expect(server.at(key).elements[0]).toEqual(changed);
     expect(server.at('meta')).toMatchObject({ title: 'Renamed', sections: [1], assetIds: ['movie'] });
+
+    // A file that cannot be kept makes the presentation view-only, so a change of the title does not remove it.
+    server.put('chunk:movie:0', 'data:video/webm;base64,AAA');
+    const viewed = await ana.load(id);
+    expect(ana.unreadable(id)).toBe(true);
+    await expect(ana.save({ ...viewed, title: 'Again' })).rejects.toThrow('could not be read');
+    expect(server.at('meta')).toMatchObject({ title: 'Renamed', assetIds: ['movie'] });
 
     // A version that this release cannot read is refused, and nothing is written.
     server.put('meta', { ...server.at('meta'), schema: 2 });

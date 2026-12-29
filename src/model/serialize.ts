@@ -1,6 +1,6 @@
-import type { Asset, Presentation, Slide, SlideElement, TextBody } from './types';
+import type { Presentation, Slide, SlideElement, TextBody } from './types';
 import { createPresentation, noStroke, textBody } from './defaults';
-import { isEmbeddedFile, isEmbeddedRaster } from './util';
+import { isEmbeddedRaster, isKeptFile, isObjectId } from './util';
 import { isUnknown } from './unknown';
 import { THEMES } from './themes';
 
@@ -31,7 +31,7 @@ export class FormatError extends Error {}
 const newer = () => new FormatError('This presentation was made with a newer version of Presentations, which this version cannot read. Nothing was changed.');
 const unreadable = () => new FormatError('This presentation has objects that could not be read. Nothing was changed.');
 
-/** The service reads at most 128 levels, of which a request needs a few itself. */
+/** The service has the same limit (`MAX_DEPTH` in office.rs). */
 const maxDepth = 100;
 const maxUnknown = 1000;
 
@@ -96,26 +96,45 @@ function normElement(e: any): SlideElement | null {
     case 'chart':
       return { ...common, chartType: 'column', title: '', categories: [], series: [], legend: true, dataLabels: false, textColor: 'theme:dk1', fontSize: 12, ...e };
     default:
-      return typeof e.id === 'string' ? e : null;
+      return e;
   }
 }
 
-/** Element lists that lack an entry of the stored list, because it has no id or type by which it could be kept. */
-const shortened = new WeakSet<SlideElement[]>();
+/** Lists of objects or assets that lack an entry of the stored list, because it could not be kept. */
+const shortened = new WeakSet<object>();
 
 const normEls = (els: any): SlideElement[] => {
-  let read = Array.isArray(els) ? els.map(normElement).filter(Boolean) as SlideElement[] : [];
-  const unknown = read.filter(isUnknown);
-  if (unknown.length > maxUnknown) throw new FormatError('This presentation has too many objects that this version cannot read.');
+  const ids = new Set<unknown>();
   // Objects are shown and combined by id, so one that shares its id cannot be kept.
-  if (unknown.length) read = read.filter((e) => !isUnknown(e) || read.filter((other) => other.id === e.id).length === 1);
+  const read = (Array.isArray(els) ? els.map(normElement) : []).filter((e) => e && !ids.has(e.id) && ids.add(e.id)) as SlideElement[];
+  if (read.filter(isUnknown).length > maxUnknown) throw new FormatError('This presentation has too many objects that this version cannot read.');
   if (els && read.length !== els.length) shortened.add(read);
   return read;
 };
 
-/** Whether storing a slide, layout or master of `doc` again could remove an object that this editor cannot read. */
-export const incomplete = (doc: Presentation) =>
-  [...doc.slides, ...doc.layouts, ...doc.masters].some(({ elements }) => shortened.has(elements));
+const distinct = (list: { id: string }[]) => list.every(({ id }) => isObjectId(id)) && new Set(list.map(({ id }) => id)).size === list.length;
+
+/** Whether storing `doc` again could remove something that this editor cannot read, or the service would refuse its ids. */
+export const incomplete = (doc: Presentation) => {
+  const lists = [doc.slides, doc.layouts, doc.masters];
+  return shortened.has(doc.assets) || !Object.keys(doc.assets).every(isObjectId) || !lists.every(distinct)
+    || lists.flat().some(({ elements }) => shortened.has(elements) || !distinct(elements));
+};
+
+/** Images are shown, so their fields are checked. Addresses are removed on purpose: nothing may be fetched. */
+function normAssets(assets: any): Presentation['assets'] {
+  const read: Presentation['assets'] = {};
+  let lost = false;
+  for (const [id, asset] of Object.entries<any>(assets ?? {})) {
+    if (isEmbeddedRaster(asset?.data) && typeof asset.mime === 'string') {
+      read[id] = { ...asset, id, w: Number.isFinite(asset.w) ? asset.w : 1, h: Number.isFinite(asset.h) ? asset.h : 1,
+        name: typeof asset.name === 'string' ? asset.name : undefined };
+    } else if (asset && isKeptFile(asset)) read[id] = { ...asset, id };
+    else if (typeof asset?.data !== 'string' || !/^\s*(?:https?:)?\/\//i.test(asset.data)) lost = true;
+  }
+  if (lost) shortened.add(read);
+  return read;
+}
 
 export function normalizeSlide(s: any, layouts: Presentation['layouts']): Slide {
   const { id, layoutId, elements, background, notes, hidden, transition, animations, ...rest } = s;
@@ -151,15 +170,7 @@ export function normalize(p: any): Presentation {
     masters,
     layouts,
     slides: slides.length ? slides : base.slides,
-    assets: Object.fromEntries(Object.entries(assets ?? {}).flatMap(([id, value]) => {
-      const asset = value as Partial<Asset> | null;
-      if (!asset || !isEmbeddedFile(asset.data) || typeof asset.mime !== 'string') return [];
-      // A file of another kind, such as a video, is only kept. Images are shown, so their fields are checked.
-      if (!isEmbeddedRaster(asset.data)) return [[id, { ...asset, id } as Asset]];
-      return [[id, { ...asset, id, mime: asset.mime, data: asset.data,
-        w: Number.isFinite(asset.w) ? asset.w! : 1, h: Number.isFinite(asset.h) ? asset.h! : 1,
-        name: typeof asset.name === 'string' ? asset.name : undefined }]];
-    })),
+    assets: normAssets(assets),
     guides: { ...guides, x: guides?.x ?? [], y: guides?.y ?? [] },
     meta: { ...meta, created: meta?.created ?? base.meta.created, modified: meta?.modified ?? base.meta.modified },
     ...rest,
