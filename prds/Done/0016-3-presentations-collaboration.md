@@ -8,3 +8,7 @@ Status: **Done.** Increment 3 of the [Presentations PRD](0016-presentations-nati
 |---|---|
 | Collaboration | With multiple authenticated clients, edit separate slides and objects, reject overlapping changes safely, propagate presence and selections, and preserve per-user undo, reconnect and authorized offline recovery. Verify presenter and audience remain synchronized. |
 | Release | Exercise these flows with signed applications in isolated Compose and Restricted K3s. Keep persistent owner-dev and local main outside the deployment. |
+
+## After 1.0
+
+A local draft can be restored only at the revision from which it was made. When other members have saved since, the editor offers it as a download. On a presentation that several members edit, this is the usual case. A later release could apply the edits of the draft that do not overlap with newer changes.

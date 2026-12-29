@@ -171,6 +171,11 @@
     if (!hostedId || !service || !await A.saveNow()) throw new Error('Save the current changes before restoring a revision.');
     const doc = await service.restore(hostedId, revision);
     if (active) {
+      if (ed.saveState !== 'saved') {
+        // An edit made in the meantime is not part of the restored revision. It stays in its draft and is offered.
+        journal?.close();
+        void prepareDraft(hostedId, service);
+      }
       ed.receive(doc);
       ed.history.clear();
       ed.saveState = 'saved';
