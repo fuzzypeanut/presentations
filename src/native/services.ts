@@ -27,6 +27,7 @@ const blockSize = 900_000;
 const maximumRequest = 2_700_000;
 const path = '/decks';
 const saveAttempts = 20;
+const readAttempts = 20;
 // `transient` accepts this status: no change of the same object was found, so the editor keeps its draft and saves again.
 const busy = () => Object.assign(new Error('Other members are changing this presentation. Your edits are kept and will be saved.'), { status: 429 });
 
@@ -80,7 +81,14 @@ function assetParts(asset: Asset): Part[] {
   ];
 }
 
+/** The text for a refusal that trying again cannot change. */
+const full = 'The space for your presentations is full, so no new one can be stored. Deleting presentations does not free space. An administrator can raise the limit.';
+
 export class HostedPresentations implements PersistenceAdapter, RevisionHistoryAdapter {
+  /** Whether the presentation listed last has no space for a revision from before a large change. */
+  paused = false;
+  /** Where the revisions before the ones listed last begin, if there are any. */
+  before: number | null = null;
   private observed = new Map<string, Observed>();
   private pending = new Map<string, Receipt>();
   private attempts = new Map<string, Attempt>();
@@ -116,9 +124,9 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       body: receipt.body,
       }).then(response => { if (!kept) receipts.delete(replay); return response; });
     } catch (failure) {
-      const status = (failure as {status?: number})?.status;
+      const {status, code} = (failure ?? {}) as {status?: number; code?: string};
       if (status && status >= 400 && status < 500 && !transient(failure)) receipts.delete(replay);
-      throw failure;
+      throw code === 'STORAGE_LIMIT' ? Object.assign(new Error(full), {status, code}) : failure;
     }
   }
 
@@ -128,11 +136,13 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     );
   }
 
-  async list(docId?: string): Promise<any> {
+  async list(docId?: string, before?: number): Promise<any> {
     if (!docId) return (await this.page()).items.map(item => ({ ...item, modified: item.updatedAt }));
-    const result = await this.request<{ items: { revision: number; changedAt: string; operation: string }[] }>(
-      path + '?' + new URLSearchParams({ id: docId, history: 'true' }),
+    const result = await this.request<{ items: { revision: number; changedAt: string; operation: string }[]; before?: number | null; paused?: boolean }>(
+      path + '?' + new URLSearchParams({ id: docId, history: 'true', ...(before ? { at: String(before) } : {}) }),
     );
+    this.paused = result.paused ?? false;
+    this.before = result.before ?? null;
     return result.items.map(item => ({
       id: String(item.revision), docId, created: item.changedAt,
       label: item.operation === 'save' ? 'Autosave' : item.operation,
@@ -144,13 +154,13 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     return this.request<T>(path + '?' + new URLSearchParams({ id, part, at: String(at) }));
   }
 
-  private async assets(id: string, ids: string[], revision: number) {
+  private async assets(ids: string[], part: <T>(key: string) => Promise<T>) {
     const assets: Record<string, Asset> = {};
     for (const assetId of ids) {
-      const { chunks, ...meta } = await this.part<AssetDescriptor>(id, 'asset:' + assetId, revision);
+      const { chunks, ...meta } = await part<AssetDescriptor>('asset:' + assetId);
       if (!Number.isInteger(chunks) || chunks < 1 || chunks > 30) throw new Error('Invalid stored image.');
       const blocks: string[] = [];
-      for (let i = 0; i < chunks; i++) blocks.push(await this.part(id, `chunk:${assetId}:${i}`, revision));
+      for (let i = 0; i < chunks; i++) blocks.push(await part(`chunk:${assetId}:${i}`));
       assets[assetId] = { ...meta, data: blocks.join('') };
     }
     return assets;
@@ -165,7 +175,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       if (page.background?.image) ids.add(page.background.image);
       for (const element of page.elements) if (element.type === 'image') ids.add(element.assetId);
     }
-    return normalize({ ...bare, assets: await this.assets(item.id, assetIds.filter(id => ids.has(id)), item.revision) });
+    return normalize({ ...bare, assets: await this.assets(assetIds.filter(id => ids.has(id)), key => this.part(item.id, key, item.revision)) });
   }
 
   summary(id: string) {
@@ -235,18 +245,59 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     if (previous.behind && revision < previous.behind) return;
     const current = previous.revision >= revision;
     if (current && previous.seen === previous.doc) return;
-    const doc = current ? previous.doc : await this.stored(id, previous.doc, revision, keys, reset);
+    const read = current ? previous : await this.stored(id, previous.doc, revision, keys, reset);
+    const {doc} = read;
     if (this.observed.get(id) !== previous || !accept()) return;
-    this.observed.set(id, {doc, revision: Math.max(revision, previous.revision), seen: doc});
+    this.observed.set(id, {doc, revision: Math.max(read.revision, previous.revision), seen: doc});
     return doc;
   }
 
-  /** The presentation at `revision`, reading only the parts that changed since `previous`. */
+  /** The presentation at `revision` or, when it changes meanwhile, later. Reads only the parts that changed since `previous`. */
   private async stored(id: string, previous: Presentation, revision: number, keys: string[], reset: boolean) {
-    if (reset || keys.some(key => !key.startsWith('slide:'))) return this.load(id, String(revision));
-    return {...previous, slides: await Promise.all(previous.slides.map(slide =>
-      keys.includes('slide:' + slide.id) ? this.part<Slide>(id, 'slide:' + slide.id, revision)
-        .then(part => normalizeSlide(inspect(part, 3), previous.layouts)) : slide))};
+    if (!reset && keys.every(key => key.startsWith('slide:'))) {
+      try {
+        return {revision, doc: {...previous, slides: await Promise.all(previous.slides.map(slide =>
+          keys.includes('slide:' + slide.id) ? this.part<Slide>(id, 'slide:' + slide.id, revision)
+            .then(part => normalizeSlide(inspect(part, 3), previous.layouts)) : slide))}};
+      } catch (failure) { if ((failure as {status?: number})?.status !== 412) throw failure; }
+    }
+    return this.whole(id, revision);
+  }
+
+  /**
+   * All parts at one revision. The service gives viewers and commenters only the present parts. When one of them changed
+   * after the reading began, it goes on at the newer revision with the parts that are still the same.
+   */
+  private async whole(id: string, revision: number, title?: string) {
+    const parts = new Map<string, Promise<unknown>>();
+    for (let attempt = 1; ; attempt++) {
+      const part = <T>(key: string) => {
+        let body = parts.get(key);
+        if (!body) parts.set(key, body = this.part(id, key, revision));
+        return body as Promise<T>;
+      };
+      try {
+        const { slideIds, assetIds, ...meta } = await part<Descriptor>('meta');
+        const slides: Slide[] = [];
+        // Pin all parts to a single revision and keep I/O bounded for large decks.
+        for (let cursor = 0; cursor < slideIds.length; cursor += 8) {
+          slides.push(...await Promise.all(slideIds.slice(cursor, cursor + 8).map(slide => part<Slide>('slide:' + slide))));
+        }
+        const assets = await this.assets(assetIds, part);
+        return {revision, doc: normalize({ ...meta, id, title: title ?? meta.title, slides, assets })};
+      } catch (failure) {
+        if ((failure as {status?: number})?.status !== 412) throw failure;
+        if (attempt === readAttempts) throw busy();
+        const update = await this.request<{revision: number; parts: string[]; reset: boolean}>(
+          path + '?' + new URLSearchParams({id, sync: 'true', at: String(revision)}));
+        const settled = await Promise.allSettled(parts.values());
+        [...parts.keys()].forEach((key, index) => {
+          if (update.reset || update.parts.includes(key) || settled[index].status === 'rejected') parts.delete(key);
+        });
+        revision = update.revision;
+        title = undefined;
+      }
+    }
   }
 
   /** Reads what members stored since the last observed revision, without changing what the editor shows. */
@@ -254,24 +305,17 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     const previous = this.observed.get(id)!;
     const update = await this.live(id, this.selections.get(id) ?? {slideId: previous.seen.slides[0].id, objectIds: []});
     if (update.revision <= previous.revision) return false;
-    const doc = await this.stored(id, previous.doc, update.revision, update.parts, update.reset);
-    this.observed.set(id, {doc, revision: update.revision, seen: previous.seen, ahead: true});
+    const {doc, revision} = await this.stored(id, previous.doc, update.revision, update.parts, update.reset);
+    this.observed.set(id, {doc, revision, seen: previous.seen, ahead: true});
     return true;
   }
 
   async load(id: string, version?: string): Promise<Presentation> {
     const item = await this.summary(id);
-    const at = version ? Number(version) : item.revision;
-    const { slideIds, assetIds, ...meta } = await this.part<Descriptor>(id, 'meta', at);
-    const slides: Slide[] = [];
-    // Pin all parts to a single revision and keep I/O bounded for large decks.
-    for (let cursor = 0; cursor < slideIds.length; cursor += 8) {
-      slides.push(...await Promise.all(slideIds.slice(cursor, cursor + 8).map(slide => this.part<Slide>(id, 'slide:' + slide, at))));
-    }
-    const doc = normalize({ ...meta, id, title: version ? meta.title : item.title, slides, assets: await this.assets(id, assetIds, at) });
+    const { doc, revision } = await (version ? this.whole(id, Number(version)) : this.whole(id, item.revision, item.title));
     if (!version) {
       this.attempts.delete(id);
-      this.observed.set(id, { revision: at, doc, seen: doc });
+      this.observed.set(id, { revision, doc, seen: doc });
     }
     return doc;
   }

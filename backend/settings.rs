@@ -6,6 +6,13 @@ use std::collections::BTreeMap;
 type Choices = BTreeMap<String, Value>;
 type Reply = Result<Response, Fault>;
 const PREFIX: &str = "org.fuzzypeanut.presentations.";
+const MEMBER_STORAGE: &str = "org.fuzzypeanut.presentations.member-storage";
+
+/// What the presentations of one member may take as PostgreSQL stores them, in bytes. The setting counts GiB.
+pub(super) async fn member_storage(db: &mut sqlx::PgConnection) -> Result<i64, Fault> {
+    let (_, server) = read(db, "", "").await?;
+    Ok(server.get(MEMBER_STORAGE).and_then(Value::as_i64).unwrap_or(10) << 30)
+}
 
 fn valid(key: &str, value: &Value) -> bool {
     match key {
@@ -19,6 +26,7 @@ fn valid(key: &str, value: &Value) -> bool {
         "theme" => matches!(value.as_str(), Some("system" | "light" | "dark")),
         "grid-size" => value.as_f64().is_some_and(|n| (1.0..=1000.0).contains(&n)),
         "notes-height" => value.as_f64().is_some_and(|n| (48.0..=8192.0).contains(&n)),
+        "member-storage" => value.as_i64().is_some_and(|size| (1..=10_000).contains(&size)),
         _ => false,
     }
 }
@@ -56,7 +64,7 @@ async fn authorize(
     let permission = match level {
         "personal" | "effective" => return actor(app, headers).await,
         "diagnosis" => SettingsPermission::Diagnose,
-
+        "server" => SettingsPermission::Server,
         _ => return Err(INVALID),
     };
     let who = unverified_claims(app, headers)?;
@@ -161,7 +169,9 @@ async fn resolve(db: &mut sqlx::PgConnection, org: &str, subject: Uuid) -> Resul
             .get(&key)
             .map_or(Value::Null, |value| json!({"source":"personal","value":value}));
     }
-
+    let (_, server) = read(db, "", "").await?;
+    result[MEMBER_STORAGE] = server.get(MEMBER_STORAGE)
+        .map_or(Value::Null, |value| json!({"source":"server","value":value}));
     Ok(result)
 }
 
@@ -315,8 +325,8 @@ pub async fn put(
     }
     for (key, value) in input.values {
         let name = key.strip_prefix(PREFIX).ok_or(INVALID)?;
-
-        if level != "personal" || !known(name) {
+        let storage = key == MEMBER_STORAGE;
+        if level != if storage { "server" } else { "personal" } || !(storage || known(name)) {
             return Err(INVALID);
         }
         if value.is_null() {
@@ -352,7 +362,11 @@ mod tests {
     fn only_declared_choices_and_unique_keys() {
         assert!(valid("grid", &json!(true)));
         assert!(!valid("grid", &json!({})));
-        assert!(!known("unknown"));
+        assert!(valid("member-storage", &json!(1)) && valid("member-storage", &json!(10_000)));
+        for size in [json!(0), json!(10_001), json!(1.5), json!("10")] {
+            assert!(!valid("member-storage", &size));
+        }
+        assert!(!known("member-storage") && !known("unknown"));
         assert!(
             serde_json::from_str::<Write>(r#"{"requestId":"a","revision":1,"values":{"k":false,"k":true}}"#)
                 .is_err()

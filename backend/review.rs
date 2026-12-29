@@ -12,8 +12,20 @@ pub(crate) struct Comment {
     resolved: Option<bool>,
 }
 
-pub(crate) async fn list(db: &mut PgConnection, org: &str, deck: Uuid, slide: &str) -> Result<Value, Fault> {
+/// Viewers and commenters get the discussions of the slides that the deck has now. The others belong to earlier revisions.
+async fn visible(db: &mut PgConnection, org: &str, deck: Uuid, role: &str, slide: &str) -> Result<bool, Fault> {
+    if decks::earlier(role) { return Ok(true); }
+    let present: Option<bool> = sqlx::query_scalar(
+        "SELECT COALESCE(body->'slideIds' ? $3,false) FROM deck_part WHERE organization=$1 AND deck_id=$2 AND part='meta'
+         ORDER BY revision DESC LIMIT 1",
+    ).bind(org).bind(deck).bind(slide).fetch_optional(db).await?;
+    Ok(present == Some(true))
+}
+
+pub(crate) async fn list(db: &mut PgConnection, org: &str, deck: Uuid, role: &str, slide: &str) -> Result<Value, Fault> {
     if !decks::valid_object_id(slide) { return Err(INVALID); }
+    // The same answer as for a slide that never existed.
+    if !visible(db,org,deck,role,slide).await? { return Ok(json!({"items":[]})); }
     let items: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('id',id,'actor',actor,'slideId',slide_id,'objectId',object_id,
                  'parent',parent,'body',body,'resolved',resolved,'createdAt',created_at)
@@ -23,7 +35,7 @@ pub(crate) async fn list(db: &mut PgConnection, org: &str, deck: Uuid, slide: &s
     Ok(json!({"items":items}))
 }
 
-pub(crate) async fn apply(db: &mut PgConnection, who: &Claims, owner: Uuid, deck: Uuid, revision: i64, role: &str, comment: Comment) -> Result<&'static str, Fault> {
+pub(crate) async fn apply(db: &mut PgConnection, who: &Claims, deck: Uuid, revision: i64, role: &str, comment: Comment) -> Result<&'static str, Fault> {
     let org = &who.organization_id;
     if role == "viewer" || comment.id.is_nil() { return Err(DENIED); }
     if let Some(resolved) = comment.resolved {
@@ -42,19 +54,20 @@ pub(crate) async fn apply(db: &mut PgConnection, who: &Claims, owner: Uuid, deck
         .filter(|body| !body.is_empty() && body.len()<=8192).ok_or(INVALID)?;
     let (slide_id, object_id) = if let Some(parent) = comment.parent {
         if comment.slide_id.is_some() || comment.object_id.is_some() { return Err(INVALID); }
-        sqlx::query_as::<_, (String, Option<String>)>(
+        let thread = sqlx::query_as::<_, (String, Option<String>)>(
             "SELECT slide_id,object_id FROM deck_comment WHERE organization=$1 AND deck_id=$2 AND id=$3
              AND parent IS NULL",
-        ).bind(org).bind(deck).bind(parent).fetch_optional(&mut *db).await?.ok_or(MISSING)?
+        ).bind(org).bind(deck).bind(parent).fetch_optional(&mut *db).await?.ok_or(MISSING)?;
+        if !visible(db,org,deck,role,&thread.0).await? { return Err(MISSING); }
+        thread
     } else {
         let slide = comment.slide_id.filter(|value| decks::valid_object_id(value)).ok_or(INVALID)?;
-        let part = delta::part_at(db,org,owner,deck,&format!("slide:{slide}"),revision).await?.ok_or(MISSING)?;
-        if let Some(object) = &comment.object_id {
-            if !part.get("elements").and_then(Value::as_array)
-                .is_some_and(|elements| elements.iter().any(|entry| entry.get("id").and_then(Value::as_str)==Some(object))) {
-                return Err(MISSING);
-            }
-        }
+        let found: Option<bool> = sqlx::query_scalar(
+            "SELECT body IS NOT NULL AND ($5::text IS NULL
+                OR jsonb_path_exists(body,'$.elements[*] ? (@.id == $id)',jsonb_build_object('id',$5::text)))
+             FROM deck_part WHERE organization=$1 AND deck_id=$2 AND part=$3 AND revision<=$4 ORDER BY revision DESC LIMIT 1")
+            .bind(org).bind(deck).bind(format!("slide:{slide}")).bind(revision).bind(&comment.object_id).fetch_optional(&mut *db).await?;
+        if found != Some(true) { return Err(MISSING); }
         (slide,comment.object_id)
     };
     let rows = sqlx::query(

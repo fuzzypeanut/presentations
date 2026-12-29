@@ -19,6 +19,8 @@ class Server {
   receipts = new Map<string, { body: string; revision: number }>();
   saves = 0;
   beforeSave?: () => void | Promise<void>;
+  beforePart?: (key: string) => void | Promise<void>;
+  role = 'editor';
   loseResponse = false;
   offline = false;
 
@@ -34,10 +36,15 @@ class Server {
     const query = new URL(path, 'https://fp.example').searchParams;
     if (query.has('sync')) {
       const since = Number(query.get('at') ?? 0);
-      return { revision: this.revision, role: 'editor', peers: [], reset: false,
+      return { revision: this.revision, role: this.role, peers: [], reset: false,
         parts: [...this.parts].filter(([, list]) => list.at(-1)!.revision > since).map(([key]) => key) } as T;
     }
-    if (query.has('part')) return copy(this.at(query.get('part')!, Number(query.get('at')))) as T;
+    if (query.has('part')) {
+      const [key, revision] = [query.get('part')!, Number(query.get('at'))];
+      await this.beforePart?.(key);
+      if (this.role === 'viewer' && this.parts.get(key)!.at(-1)!.revision > revision) throw failure(412);
+      return copy(this.at(key, revision)) as T;
+    }
     if (options.method !== 'POST') return { revision: this.revision, title: this.at('meta').title } as T;
     const body = String(options.body);
     const command = JSON.parse(body);
@@ -133,6 +140,34 @@ describe('hosted collaboration', () => {
     const stored = await latest(server, id);
     expect(nameOf(stored, 1, 1)).toBe('Ben ' + others);
     expect(stored.slides[1].elements.some((element: any) => element.name === 'Ana')).toBe(true);
+  });
+
+  it('opens and follows a presentation for a viewer while a member keeps changing it', async () => {
+    const { server, id, theirs } = await shared();
+    const viewer = new HostedPresentations(server.request, 'household', 'viewer');
+    server.role = 'viewer';
+    let doc = theirs, others = 0;
+    // The service refuses the slide at the revision the reading began with, because it has changed since.
+    const change = (slide: number) => {
+      server.revision++;
+      doc = rename(doc, slide, 0, 'Ben ' + ++others);
+      server.put('slide:' + doc.slides[slide].id, doc.slides[slide]);
+    };
+    const during = (times: number) => {
+      server.beforePart = key => { if (key === 'slide:' + doc.slides[1].id && times-- > 0) change(times % 2); };
+    };
+    during(3);
+    const shown = await viewer.load(id);
+    expect([nameOf(shown, 0, 0), nameOf(shown, 1, 0)]).toEqual([nameOf(doc, 0, 0), nameOf(doc, 1, 0)]);
+    expect(viewer.revision(id)).toBe(server.revision);
+    change(1);
+    const update = await viewer.live(id);
+    during(2);
+    const next = await viewer.refresh(id, update.revision, update.parts, update.reset, () => true);
+    expect([nameOf(next!, 0, 0), nameOf(next!, 1, 0)]).toEqual([nameOf(doc, 0, 0), nameOf(doc, 1, 0)]);
+    expect(viewer.revision(id)).toBe(server.revision);
+    during(Infinity);
+    expect(transient(await viewer.load(id).catch((problem: unknown) => problem))).toBe(true);
   });
 
   it('keeps content of a later release while both releases change one slide', async () => {
@@ -310,5 +345,14 @@ describe('hosted collaboration', () => {
     await vi.advanceTimersByTimeAsync(15_000);
     expect(ed.saveState).toBe('saved');
     expect(nameOf(await latest(server, id), 0, 0)).toBe('Offline');
+  });
+});
+
+describe('the limit of the stored presentations', () => {
+  it('names the reason and the remedy when no presentation can be stored', async () => {
+    const refusal = (code: string) => new HostedPresentations(async () => { throw Object.assign(new Error('Refused.'), { status: 413, code }); }, 'household', 'ana');
+    const doc = createPresentation();
+    await expect(refusal('STORAGE_LIMIT').create(doc)).rejects.toThrow(/space for your presentations is full.*Deleting presentations does not free space.*administrator/);
+    await expect(refusal('DECK_TOO_LARGE').create(doc)).rejects.toThrow('Refused.');
   });
 });

@@ -117,7 +117,7 @@
     },
     "/api/v1/plugins/org.fuzzypeanut.presentations/decks": {
       "get": {
-        "summary": "Browse authorized presentations or read a deck, pinned part, revision history, grants, comments or synchronization state",
+        "summary": "Browse authorized presentations or read a deck, pinned part, revision history, grants, comments or synchronization state. Only the owner and editors may read the history and parts that have changed since the pinned revision",
         "parameters": [
           {
             "name": "id",
@@ -220,8 +220,14 @@
           "200": {
             "description": "Authorized result"
           },
+          "403": {
+            "description": "The member may not read the revision history"
+          },
           "404": {
             "description": "Presentation or part unavailable"
+          },
+          "412": {
+            "description": "The part changed after this revision, and the member may read only the present one"
           }
         }
       },

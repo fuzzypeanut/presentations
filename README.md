@@ -106,6 +106,28 @@ Copies are exported only in the native `.fpslides` format (`application/json`), 
 
 Pull requests use the platform revision in `compat/suite.json`. Weekly and manually dispatched CI test the same application against the newest platform `v*` tag's contracts and deployment fixtures (main until the first tag). The SDK and design system stay pinned. These checks do not authorize a release or change the suite manifest.
 
+## Access and earlier versions
+
+Viewers and commenters read only the present presentation. The revision history, earlier versions of a part, removed slides with their discussions, and removed pictures are for the owner and editors, because they can hold content that was removed before the presentation was shared.
+
+Every accepted change is stored at once: each slide, picture or other part that it changes. The revision history does not keep every revision. It keeps the one before a change
+
+- after an interval of five minutes, an hour from 64 MiB of such revisions and a day from 256 MiB,
+- when it has new work of another member: after a minute, or at once when members replaced 1000 bytes of slides since the last kept revision,
+- always before a large change: a restore, a removed slide, ten replaced slides, or a part that loses more than half of its content and at least 4 KiB.
+
+A kept revision takes the space of the parts that were replaced after it. Each of the three kinds has its own share for each presentation: 1 GiB, or a quarter of what the histories of the owner's presentations have left of 20 GiB, and always at least 64 MiB. When a share is full, the oldest revision gives way. Revisions from before large changes stay for 30 days. If they fill their share earlier, the history panel says so, and revisions at intervals go on. Replaced parts that no kept revision has stay for a minute, and the newest 16 MiB of them longer, so that members who work on the same slide do not lose their changes. An editor that still works from an older one loads the present presentation first and then joins its changes. Sizes are those that PostgreSQL stores, after compression.
+
+A member can store presentations of 10 GiB, not counting the history. A server administrator changes this in the setting "Presentation space of each member". At the limit, presentations can still be read, edited and deleted, but no new ones stored. Deleted presentations count, because their content stays in the database: deleting does not free space.
+
+## Memory
+
+The service stays within the 384 MiB of its manifest. Parts of a presentation stay text on their way between the editor and PostgreSQL. Only an imported or exported file is checked as a tree, after its values are counted. Before a request loads content, it reserves memory from budgets that all requests share (`backend/json.rs`, the same file as in Documents and Spreadsheets). One member gets at most half of a budget. A request that gets no memory within two seconds is refused with 503 and can be tried again. `tests/limits.py`, which `tests/run-settings.sh` runs, sends the largest accepted requests one by one and at the same time.
+
 ## Settings
 
 The hosted editor keeps each member's editor preferences on the server ([PRD 0071](prds/Done/0071-presentations-settings.md)). Without a choice, the editor follows the workspace theme. After building the images, `tests/run-settings.sh` checks the settings service against PostgreSQL and Authorization, and `tests/settings-browser.mjs` checks migration and offline use in Chromium. The commands are in `.github/workflows/ci.yml`.
+
+## Deleting an organization's data
+
+An uninstall keeps the data. [maintenance/README.md](maintenance/README.md) describes the operation that deletes one organization's data, for the platform's purge. `bash tests/purge.sh` checks it against every migration, and fails when a migration adds a table that the operation does not know.

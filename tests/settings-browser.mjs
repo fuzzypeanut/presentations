@@ -42,11 +42,17 @@ async function mount(page, offline = false, actorId = 'one', editor = false) {
         if (window.down) throw Object.assign(new Error('unavailable'), {status:503});
         if (!path.startsWith('/settings/')) {
           const body = options?.body && JSON.parse(options.body);
+          if (body?.operation === 'restore') await new Promise(done => { window.finishRestore = done; });
           if (body?.operation === 'create') { window.deck = body; return {id:body.id, revision:1}; }
           const query = new URLSearchParams(path.split('?')[1]);
           if (query.has('part')) return window.deck.parts.find(part => part.key === query.get('part')).body;
-          if (query.has('sync')) return {revision:window.remote ?? 1, role:'owner', peers:[], parts:[], reset:false};
+          if (query.has('sync')) return {revision:window.remote ?? 1, role:window.role ?? 'owner', peers:[], parts:[], reset:false};
           if (query.has('draftKey')) return {key:'A'.repeat(43)};
+          if (query.has('history')) {
+            const entry = revision => ({revision, changedAt:'2026-01-01T00:00:00Z', operation:revision === 1 ? 'create' : 'save'});
+            if (window.long && !query.has('at')) return {items:[9, 8].map(entry), before:8, paused:true};
+            return {items:[entry(1)], before:null, paused:false};
+          }
           if (query.get('id')) return {id:window.deck.id, revision:1, title:'Example', role:'owner', starred:false,
             updatedAt:'2026-01-01T00:00:00Z'};
           return {items:[],next:null};
@@ -130,6 +136,34 @@ async function draftOnClose(page) {
   await state.getByText('Unsaved changes', {exact:true}).waitFor({timeout:5000});
   console.log('PASS an edit made just before the editor closes is in the local draft, a restored draft stays until it is saved, and the restored presentation can be edited');
 }
+// An edit made while an earlier revision is being restored is not part of it. It stays in its draft and is offered.
+async function editDuringRestore(page) {
+  await closeEditor(page);
+  await page.evaluate(async () => {
+    const db = await new Promise(done => { indexedDB.open('fp.presentations.encrypted-drafts', 1).onsuccess = event => done(event.target.result); });
+    const tx = db.transaction('drafts', 'readwrite');
+    tx.objectStore('drafts').clear();
+    await new Promise(done => { tx.oncomplete = done; });
+    db.close();
+    window.instance = undefined;
+  });
+  await openEditor(page);
+  await page.getByRole('button', {name:'Revision history'}).click();
+  await page.getByRole('button', {name:'Restore revision 1'}).click();
+  await page.getByRole('button', {name:'Confirm restore'}).click();
+  await page.waitForFunction(() => !!window.finishRestore);
+  await page.evaluate(() => { window.down = true; });
+  const title = page.getByLabel('Presentation title');
+  await title.fill('During the restore');
+  await title.press('Enter');
+  await page.waitForTimeout(500);
+  await page.evaluate(() => { window.down = false; window.finishRestore(); });
+  await page.getByRole('button', {name:/^(Restore|Download) local draft$/}).first().waitFor({timeout:8000});
+  await openEditor(page);
+  await page.getByRole('button', {name:'Restore local draft'}).click();
+  await page.waitForFunction(() => document.querySelector('[aria-label="Presentation title"]').value === 'During the restore');
+  console.log('PASS an edit made during the restore of an earlier revision stays in its draft');
+}
 async function command(page, ...labels) {
   await page.getByTestId('menu-view').click();
   for (const label of labels) await page.getByRole('menuitem', {name:label}).last().click();
@@ -189,7 +223,33 @@ try {
   assert.equal(await read(second), "dark");
   await second.waitForFunction(() => window.settings('/settings/personal').then(saved => saved.revision === 4));
   assert.equal(snapshot.values[key], 'system');
+  // Members who may not edit do not get the revision history, also when the role changes while the panel is open.
+  const history = second.getByRole('button', {name:'Revision history'});
+  await history.click();
+  const revisions = second.getByRole('region', {name:'Revision history'});
+  await revisions.getByText(/^create · /).waitFor();
+  assert.equal(await revisions.getByText(/not always kept/).count(), 0);
+  assert.equal(await revisions.getByRole('button', {name:'Show older revisions'}).count(), 0);
+  // The history is long, and large changes find no more space. The panel loads its first page again every two seconds.
+  await second.evaluate(() => { window.long = true; });
+  await revisions.getByRole('status').getByText(/revision before a large change is not always kept/).waitFor();
+  await revisions.getByRole('button', {name:'Show older revisions'}).click();
+  await revisions.getByRole('button', {name:'Restore revision 1'}).waitFor();
+  await second.waitForTimeout(2500);
+  assert.deepEqual(await revisions.getByRole('button', {name:/^Restore revision/}).allTextContents(), [9, 8, 1].map(id => 'Restore revision ' + id));
+  assert.equal(await revisions.getByRole('button', {name:'Show older revisions'}).count(), 0);
+  assert.equal(await revisions.getByRole('status').count(), 1);
+  await second.evaluate(() => { window.long = false; });
+  console.log('PASS the revision history shows older pages, and says when it has no space before large changes');
+  await second.evaluate(() => { window.role = 'viewer'; });
+  await second.getByRole('region', {name:'Revision history'}).waitFor({state:'detached'});
+  assert.equal(await history.count(), 0);
+  await second.evaluate(() => { window.role = 'editor'; });
+  await history.waitFor();
+  await second.evaluate(() => { window.role = undefined; });
+  console.log('PASS only the owner and editors get the revision history');
   await draftOnClose(second);
+  await editDuringRestore(second);
   await openEditor(second, true);
   await second.locator('.fp-presentations .grid').waitFor();
   const box = await second.getByText(/Settings could not be loaded/).boundingBox();
