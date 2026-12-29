@@ -9,6 +9,7 @@ import { exportPptx } from '../src/io/pptx/export';
 import { importPptx } from '../src/io/pptx/import';
 import { exportOdp } from '../src/io/odp/export';
 import { importOdp } from '../src/io/odp/import';
+import { createImage, createPresentation } from '../src/model/defaults';
 import { arrangementDeck, businessDeck, chartsDeck, imageDeck, mastersDeck } from '../src/samples';
 import { plainText } from '../src/model/text';
 import type { Presentation, ShapeElement, SlideElement } from '../src/model/types';
@@ -181,6 +182,59 @@ it('keeps PPTX layouts attached to their own masters', async () => {
     name: 'Technical master', background: { color: '#182436' },
   });
 });
+
+it.each([['PPTX', exportPptx, importPptx, 'ppt/media/image1.png'], ['ODP', exportOdp, importOdp, 'Pictures/img1.png']] as const)(
+  'leaves out image files without content of a %s file and reports them', async (_, write, read, path) => {
+    const doc = createPresentation();
+    const data = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2xsAAAAASUVORK5CYII=';
+    for (const id of ['empty', 'whole']) doc.assets[id] = { id, mime: 'image/png', data, w: 1, h: 1 };
+    doc.slides[0].background = { color: '#ffffff', image: 'empty' };
+    doc.slides[0].elements = [createImage('empty', 0, 0, 10, 10), createImage('whole', 20, 0, 10, 10)];
+    const zip = await JSZip.loadAsync((await write(doc)).data);
+    expect((await zip.file(path)!.async('uint8array')).length).toBeGreaterThan(0);
+    const whole = await read(await zip.generateAsync({ type: 'uint8array' }));
+    expect([whole.doc.slides[0].elements.length, !!whole.doc.slides[0].background?.image, whole.issues.some((issue) => issue.feature === 'Empty image')])
+      .toEqual([2, true, false]);
+
+    zip.file(path, new Uint8Array());
+    const { doc: imported, issues } = await read(await zip.generateAsync({ type: 'uint8array' }));
+    expect(Object.values(imported.assets).map((asset) => asset.data)).toEqual([data]);
+    expect(imported.slides[0].elements).toMatchObject([{ type: 'image', assetId: Object.keys(imported.assets)[0] }]);
+    expect(imported.slides[0].background?.image).toBeUndefined();
+    const reported = { severity: 'loss', feature: 'Empty image', detail: `${path.split('/').pop()} has no content and was left out.`, slide: 1, count: 2 };
+    expect(issues.filter((issue) => issue.feature === 'Empty image')).toEqual([reported]);
+  });
+
+it.each([['PPTX', exportPptx, importPptx, 'ppt/media/image1.png'], ['ODP', exportOdp, importOdp, 'Pictures/img1.png']] as const)(
+  'takes the type of a picture in a %s file from its first bytes, not from its name', async (_, write, read, path) => {
+    const doc = createPresentation();
+    doc.assets.a = { id: 'a', mime: 'image/png', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2xsAAAAASUVORK5CYII=', w: 1, h: 1 };
+    doc.slides[0].elements = [createImage('a', 0, 0, 10, 10), createImage('a', 20, 0, 10, 10)];
+    const file = (await write(doc)).data;
+    const load = async (content: string) => {
+      const zip = await JSZip.loadAsync(file);
+      zip.file(path, Uint8Array.from(content, (c) => c.charCodeAt(0)));
+      return read(await zip.generateAsync({ type: 'uint8array' }));
+    };
+    const jpeg = '\xff\xd8\xff\xc0\0\x0b\x08\0\x05\0\x07\x01\x01\x11\0\xff\xd9';
+    for (const [content, mime] of [[jpeg, 'image/jpeg'], ['GIF89a\x07\0\x05\0', 'image/gif'], ['RIFF\0\0\0\0WEBPVP8 ', 'image/webp'],
+      ['BM\0\0', 'image/bmp'], ['\0\0\0\x1cftypavif', 'image/png'], ['\0\0\0\x1cftypavis', 'image/png'], ['\0\0\x01\0\x01\0', 'image/png'],
+      ['<?xml version="1.0"?><svg xmlns="http://www.w3.org/2000/svg"/>', 'image/svg+xml']]) {
+      const { doc: imported, issues } = await load(content);
+      const [asset] = Object.values(imported.assets);
+      expect([asset.mime, asset.data]).toEqual([mime, `data:${mime};base64,${btoa(content)}`]);
+      if (mime === 'image/jpeg') expect([asset.w, asset.h]).toEqual([7, 5]);
+      // An SVG stays in the presentation, but is not shown.
+      expect(issues.filter((issue) => issue.feature === 'Image format')).toEqual(mime !== 'image/svg+xml' ? []
+        : [{ severity: 'loss', feature: 'Image format', detail: `${path.split('/').pop()} (${mime}) is kept, but cannot be shown.`, slide: 1, count: 2 }]);
+    }
+    for (const [content, type] of [['II*\0\x08\0', 'image/tiff'], ['\x01\0\0\0' + '\0'.repeat(36) + ' EMF', 'image/x-emf'], ['not a picture', 'unknown format']]) {
+      const { doc: imported, issues } = await load(content);
+      expect([imported.assets, imported.slides[0].elements]).toEqual([{}, []]);
+      expect(issues).toContainEqual(expect.objectContaining({ severity: 'loss', feature: 'Image format', slide: 1,
+        detail: `${path.split('/').pop()} (${type}) cannot be shown in a browser and was left out.` }));
+    }
+  });
 
 it('embeds a chart workbook with labels as text and linked series values', async () => {
   const doc = chartsDeck();

@@ -261,6 +261,7 @@
       ready = true;
       if (!reloaded) saveShow(id); // The member left that show and opened the presentation again.
       else if (savedShow(id)) ed.presenting = { mode: 'presenter', index: 0, resume: true };
+      A.showWaitingReport(id);
       if (writable(role)) void prepareDraft(hostedId, service);
       void synchronize(hostedId, service);
       return;

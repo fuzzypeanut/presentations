@@ -520,7 +520,16 @@ export function present(mode: 'show' | 'presenter', fromStart = false) {
 
 /* -------------------------------------------------------------- files */
 
-let fileHost: { create(doc?: Presentation): Promise<void>; open(id: string): void; library(): void } | undefined;
+interface Report { title: string; issues: FidelityIssue[] }
+/** Reports by presentation that wait until it is open: an import or export can end while another one is. */
+export const waitingReports = new Map<string, Report>();
+export function showWaitingReport(id: string) {
+  const report = waitingReports.get(id);
+  if (!report) return;
+  waitingReports.delete(id);
+  reportIssues(report.title, report.issues);
+}
+let fileHost: { create(doc?: Presentation, report?: Report): Promise<void>; open(id: string): void; library(): void } | undefined;
 export function configureFileHost(host: typeof fileHost) {
   fileHost = host;
   if (saveTimer) clearTimeout(saveTimer);
@@ -596,6 +605,7 @@ export async function openDocument(id: string) {
   const doc = await adapters().persistence.load(id);
   if (!doc) return ed.toast('That presentation could not be found.', 'error');
   ed.replaceDoc(doc);
+  showWaitingReport(id);
 }
 
 export async function openFile() {
@@ -610,10 +620,11 @@ export async function importFile(f: File) {
     if (!(await saveNow())) return;
     if (f.size > 32 * 1024 * 1024) throw new Error('This presentation file exceeds 32 MiB.');
     const { doc, issues } = await fmt.import(await f.arrayBuffer(), f.name);
-    if (fileHost) { await fileHost.create(doc); return; }
+    const title = `Imported ${f.name}`;
+    if (fileHost) { await fileHost.create(doc, issues.length ? { title, issues } : undefined); return; }
     ed.replaceDoc(doc);
     await saveNow();
-    if (issues.length) ed.dialog = { kind: 'report', data: { title: `Imported ${f.name}`, issues } };
+    if (issues.length) reportIssues(title, issues);
     else ed.toast(`Opened ${f.name}`);
   } catch (e) {
     console.error(e);
@@ -625,11 +636,14 @@ export async function exportAs(formatId: string) {
   const fmt = FORMATS.find((f) => f.id === formatId);
   if (!fmt?.export) return;
   ed.endEdit();
+  const { id } = ed.doc;
   try {
     const { blob, filename, issues } = await fmt.export(ed.doc);
     download(blob, filename);
-    if (issues.some((i) => i.severity !== 'info')) ed.dialog = { kind: 'report', data: { title: `Exported ${filename}`, issues } };
-    else ed.toast(`Downloaded ${filename}`);
+    if (issues.some((i) => i.severity !== 'info')) {
+      waitingReports.set(id, { title: `Exported ${filename}`, issues });
+      if (ed.doc.id === id) showWaitingReport(id);
+    } else ed.toast(`Downloaded ${filename}`);
   } catch (e) {
     console.error(e);
     ed.toast(`Export failed: ${(e as Error).message}`, 'error');

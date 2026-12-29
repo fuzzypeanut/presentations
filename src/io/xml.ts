@@ -1,4 +1,5 @@
 /** Small XML helpers shared by the PPTX and ODP readers/writers. */
+import type { FidelityIssue } from '../adapters/interfaces';
 
 export function esc(s: string | number): string {
   return String(s)
@@ -114,6 +115,37 @@ export function dataUrlToBytes(url: string): Uint8Array {
 export function mimeFromName(name: string): string {
   const ext = name.split('.').pop()?.toLowerCase() ?? '';
   return ({ png: 'image/png', jpg: 'image/jpeg', jpeg: 'image/jpeg', gif: 'image/gif', svg: 'image/svg+xml', bmp: 'image/bmp', webp: 'image/webp', tif: 'image/tiff', tiff: 'image/tiff', emf: 'image/x-emf', wmf: 'image/x-wmf' } as Record<string, string>)[ext] ?? 'application/octet-stream';
+}
+
+const starts = (b: Uint8Array, signature: string, at = 0) => [...signature].every((c, i) => b[at + i] === c.charCodeAt(0));
+
+/** The type of a picture from its first bytes, because file names can be wrong. The service checks the signatures of PNG to BMP. */
+function mimeFromBytes(b: Uint8Array): string | null {
+  if (starts(b, '\x89PNG\r\n\x1a\n')) return 'image/png';
+  if (starts(b, '\xff\xd8\xff')) return 'image/jpeg';
+  if (starts(b, 'GIF87a') || starts(b, 'GIF89a')) return 'image/gif';
+  if (starts(b, 'RIFF') && starts(b, 'WEBP', 8)) return 'image/webp';
+  if (starts(b, 'BM')) return 'image/bmp';
+  // AVIF and ICO have no type of their own here. Browsers go by the bytes and show them under this one.
+  if (starts(b, 'ftypavif', 4) || starts(b, 'ftypavis', 4) || starts(b, '\0\0\x01\0')) return 'image/png';
+  if (starts(b, 'II*\0') || starts(b, 'MM\0*')) return 'image/tiff';
+  if (starts(b, '\x01\0\0\0') && starts(b, ' EMF', 40)) return 'image/x-emf';
+  if (starts(b, '\xd7\xcd\xc6\x9a')) return 'image/x-wmf';
+  return /<svg[\s>]/.test(new TextDecoder().decode(b.subarray(0, 4096))) ? 'image/svg+xml' : null;
+}
+
+/** The type of an imported picture, or null with an issue when a browser cannot show it. */
+export function importedMime(b: Uint8Array, path: string, slide: number | undefined, issues: FidelityIssue[]): string | null {
+  const named = mimeFromName(path);
+  const mime = mimeFromBytes(b) ?? (/svg|emf|wmf|tiff/.test(named) ? named : null);
+  if (mime && !/emf|wmf|tiff/.test(mime)) return mime;
+  issues.push({ severity: 'loss', feature: 'Image format', detail: `${path.split('/').pop()} (${mime ?? 'unknown format'}) cannot be shown in a browser and was left out.`, slide });
+  return null;
+}
+
+/** Lists a picture that stays in the presentation although this release does not show its type. */
+export function reportHidden(mime: string, path: string, slide: number | undefined, issues: FidelityIssue[]) {
+  if (mime === 'image/svg+xml') issues.push({ severity: 'loss', feature: 'Image format', detail: `${path.split('/').pop()} (${mime}) is kept, but cannot be shown.`, slide });
 }
 
 export function extFromMime(mime: string): string {
