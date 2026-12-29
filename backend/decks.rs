@@ -83,7 +83,7 @@ fn revision(headers: &HeaderMap) -> Result<i64, Fault> {
 }
 
 /// Only the owner and editors may read earlier revisions. They can hold content that was removed before the deck was shared.
-fn earlier(role: &str) -> bool { matches!(role, "owner" | "editor") }
+pub(crate) fn earlier(role: &str) -> bool { matches!(role, "owner" | "editor") }
 
 /// Accepts a part for a viewer or commenter only when it is the present one and the deck still uses it.
 async fn current(db: &mut sqlx::PgConnection, org: &str, owner: Uuid, id: Uuid, key: &str, at: i64, revision: i64) -> Result<(), Fault> {
@@ -126,7 +126,7 @@ async fn read(app: &App, who: &Claims, input: Input) -> Result<Value, Fault> {
              FROM deck WHERE organization=$1 AND id=$2 AND NOT deleted",
         ).bind(&who.organization_id).bind(id).bind(&role).bind(who.sub)
          .fetch_optional(&mut *tx).await?.ok_or(MISSING)?;
-        if let Some(slide) = input.comments { return review::list(&mut tx,&who.organization_id,id,&slide).await; }
+        if let Some(slide) = input.comments { return review::list(&mut tx,&who.organization_id,id,&role,&slide).await; }
         if input.grants == Some(true) {
             if role != "owner" { return Err(MISSING); }
             return sharing::grants(app, &mut tx, who, id).await;

@@ -13,6 +13,12 @@ def save(deck, revision, *parts, **fields):
                                  parts=[dict(key=key, body=body) for key, body in parts], **fields), method="POST", revision=revision)
 
 
+def comment(deck, who=None, expected=200, **fields):
+    options = dict(who=who) if who else {}
+    request("decks", dict(operation="comment", id=deck, requestId=str(uuid4()), comment=dict(id=str(uuid4()), **fields)),
+            method="POST", expected=expected, **options)
+
+
 def slide(name):
     return dict(id="first", elements=[], notes=name)
 
@@ -28,6 +34,8 @@ def prepare():
             ("meta", meta(["first", "second"], ["old", "kept"])), ("slide:first", slide("removed notes")), ("slide:second", slide("removed slide")),
             ("asset:old", dict(id="old", chunks=1)), ("chunk:old:0", PICTURE), ("asset:kept", dict(id="kept", chunks=1)), ("chunk:kept:0", "kept"))]),
         method="POST")
+    for name in ("first", "second"):
+        comment(deck, slideId=name, body=f"about the {name} slide")
     save(deck, 1, ("slide:first", slide("also removed")))
     save(deck, 2, ("slide:first", slide("public")), ("slide:second", None), ("meta", meta(["first"], ["kept"])), slideCount=1)
     write("shared", deck)
@@ -49,8 +57,17 @@ def readers(role):
     reads("&part=slide:first&at=2", expected=412)
     for key in ("slide:second", "asset:old", "chunk:old:0"):
         reads("&part=" + key, expected=404)
-    assert "slide:first" in reads("&sync=true&at=1")["parts"]
+    # The names of removed slides and pictures are not in the answer, and their discussions are not shown.
+    assert reads("&sync=true&at=1")["parts"] == ["meta", "slide:first"]
+    assert [entry["body"] for entry in reads("&comments=first")["items"]] == ["about the first slide"]
+    assert reads("&comments=second") == reads("&comments=unknown") == dict(items=[])
     # The owner still has all of it.
+    assert "slide:second" in request(path + "&sync=true&at=1")["parts"]
+    removed = request(path + "&comments=second")["items"]
+    assert [entry["body"] for entry in removed] == ["about the second slide"]
+    if role == "commenter":
+        comment((root/"shared").read_text(), who=other, expected=404, parent=removed[0]["id"], body="a reply")
+        comment((root/"shared").read_text(), who=other, expected=404, slideId="second", body="a new discussion")
     assert len(request(path + "&history=true")["items"]) == 3
     assert request(path + "&part=slide:first&at=1")["notes"] == "removed notes"
     assert request(path + "&part=slide:second&at=2")["notes"] == "removed slide"

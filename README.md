@@ -108,7 +108,7 @@ Pull requests use the platform revision in `compat/suite.json`. Weekly and manua
 
 ## Access and earlier versions
 
-Viewers and commenters read only the present presentation. The revision history, earlier versions of a part, removed slides and removed pictures are for the owner and editors, because they can hold content that was removed before the presentation was shared.
+Viewers and commenters read only the present presentation. The revision history, earlier versions of a part, removed slides with their discussions, and removed pictures are for the owner and editors, because they can hold content that was removed before the presentation was shared.
 
 ## Settings
 

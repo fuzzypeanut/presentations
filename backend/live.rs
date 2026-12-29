@@ -28,9 +28,15 @@ pub(crate) async fn sync(
              ON CONFLICT (organization,deck_id,actor) DO UPDATE SET selection=excluded.selection,expires_at=excluded.expires_at")
             .bind(tenant).bind(id).bind(who.sub).bind(json!(selection)).execute(&mut *tx).await?;
     }
+    // Viewers and commenters do not learn the names of removed slides and pictures.
     let keys: Vec<String> = sqlx::query_scalar(
-        "SELECT DISTINCT part FROM deck_part WHERE organization=$1 AND deck_id=$2 AND revision>$3 AND revision<=$4 ORDER BY part LIMIT 513",
-    ).bind(tenant).bind(id).bind(since).bind(revision).fetch_all(&mut *tx).await?;
+        "SELECT DISTINCT part FROM deck_part WHERE organization=$1 AND deck_id=$2 AND revision>$3 AND revision<=$4
+         AND ($5 OR part='meta' OR COALESCE((
+             SELECT body FROM deck_part WHERE organization=$1 AND deck_id=$2 AND part='meta' AND revision<=$4 ORDER BY revision DESC LIMIT 1
+           )->(CASE WHEN part LIKE 'slide:%' THEN 'slideIds' ELSE 'assetIds' END)
+             ? (CASE WHEN part LIKE 'chunk:%' THEN regexp_replace(substr(part,7),':[^:]*$','') ELSE substr(part,7) END),false))
+         ORDER BY part LIMIT 513",
+    ).bind(tenant).bind(id).bind(since).bind(revision).bind(decks::earlier(&role)).fetch_all(&mut *tx).await?;
     let peers: Vec<Value> = sqlx::query_scalar(
         "SELECT jsonb_build_object('actor',actor,'selection',selection)
          FROM deck_presence WHERE organization=$1 AND deck_id=$2 AND actor<>$3 AND expires_at>now()
