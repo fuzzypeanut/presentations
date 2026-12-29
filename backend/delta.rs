@@ -1,6 +1,6 @@
 //! Changes to stored parts. A part stays text: only its fields and the objects of a slide are told apart.
 use super::*;
-use json::{Permit, WORK, at_most};
+use json::{Permit, WORK};
 use sqlx::PgConnection;
 use std::collections::BTreeMap;
 
@@ -31,31 +31,52 @@ fn identity(object: &RawValue) -> Option<String> {
     serde_json::from_str(serde_json::from_str::<Named>(object.get()).ok()?.id.get()).ok()
 }
 
+/// Visits the objects of a slide one after the other. A slide can have very many, so they are not collected.
+fn each<'a>(elements: &'a RawValue, visit: impl FnMut(&'a RawValue)) -> serde_json::Result<()> {
+    struct Each<F>(F);
+    impl<'a, F: FnMut(&'a RawValue)> serde::de::Visitor<'a> for Each<F> {
+        type Value = ();
+        fn expecting(&self, out: &mut std::fmt::Formatter) -> std::fmt::Result { out.write_str("a list of objects") }
+        fn visit_seq<A: serde::de::SeqAccess<'a>>(mut self, mut list: A) -> Result<(), A::Error> {
+            while let Some(object) = list.next_element::<&'a RawValue>()? { (self.0)(object); }
+            Ok(())
+        }
+    }
+    serde::Deserializer::deserialize_seq(&mut serde_json::Deserializer::from_str(elements.get()), Each(visit))
+}
+
 /// Both parts come from PostgreSQL, which writes equal values with the same text.
 pub(crate) fn merge_objects(base: &str, head: &str, changes: &[ObjectUpdate]) -> Result<String, Fault> {
-    #[derive(Deserialize)]
-    struct Elements<'a>(#[serde(borrow, deserialize_with="at_most::<_,_,10_000>")] Vec<&'a RawValue>);
     if changes.is_empty() || changes.len()>256 { return Err(INVALID); }
     let base = *fields(base).ok_or(INVALID)?.get("elements").ok_or(INVALID)?;
     let mut slide = fields(head).ok_or(STALE)?;
     let stored = head.len();
     let head = *slide.get("elements").ok_or(STALE)?;
-    let Elements(from) = serde_json::from_str(base.get()).map_err(|_| INVALID)?;
-    let Elements(mut now) = serde_json::from_str(head.get()).map_err(|_| STALE)?;
-    let places = |list: &[&RawValue]| list.iter().enumerate().filter_map(|(place,object)| Some((identity(object)?,place))).rev().collect::<BTreeMap<_,_>>();
-    let (before,current) = (places(&from),places(&now));
-    let mut observed = std::collections::HashSet::new();
+    // The changed objects, each with its text at the revision that the member saw.
+    let mut open = BTreeMap::new();
     for change in changes {
-        if !super::decks::valid_object_id(&change.id) || !observed.insert(&change.id)
-            || identity(change.value).as_ref() != Some(&change.id) {
+        if !super::decks::valid_object_id(&change.id) || identity(change.value).as_ref() != Some(&change.id)
+            || open.insert(change.id.clone(),(change.value,None)).is_some() {
             return Err(INVALID);
         }
-        let before = from[*before.get(&change.id).ok_or(STALE)?];
-        let place = *current.get(&change.id).ok_or(STALE)?;
-        if now[place].get() != before.get() { return Err(STALE); }
-        now[place] = change.value;
     }
-    let merged = serde_json::value::to_raw_value(&now).map_err(|_| INVALID)?;
+    each(base,|object| if let Some((_,before)) = identity(object).and_then(|id| open.get_mut(&id)) {
+        before.get_or_insert(object.get());
+    }).map_err(|_| INVALID)?;
+    let mut merged = String::with_capacity(head.get().len()+changes.iter().map(|change| change.value.get().len()).sum::<usize>()+2);
+    let mut stale = false;
+    each(head,|object| {
+        merged.push(if merged.is_empty() {'['} else {','});
+        // Each is replaced once, where its ID comes first.
+        let change = if open.is_empty() {None} else {identity(object).and_then(|id| open.remove(&id))};
+        merged.push_str(match change {
+            Some((value,before)) => { stale |= before != Some(object.get()); value.get() }
+            None => object.get(),
+        });
+    }).map_err(|_| STALE)?;
+    if stale || !open.is_empty() { return Err(STALE); }
+    merged.push(']');
+    let merged = RawValue::from_string(merged).map_err(|_| INVALID)?;
     slide.insert("elements".into(),&merged);
     let slide = json::compact(serde_json::to_vec(&slide).map_err(|_| INVALID)?);
     // A slide that is larger already can still be changed, but does not grow.
@@ -113,6 +134,9 @@ mod tests {
             r#"[{"id":"a","value":{"id":"a"}},{"id":"a","value":{"id":"a"}}]"#,r#"[{"id":"a b","value":{"id":"a b"}}]"#] {
             assert_eq!(status(broken),Some(StatusCode::BAD_REQUEST),"{broken}");
         }
+        // As many objects as a slide can be saved with.
+        let many = format!(r#"{{"elements": [{}]}}"#,(0..20_000).map(|n| format!(r#"{{"id": "o{n}"}}"#)).collect::<Vec<_>>().join(", "));
+        assert_eq!(merged(&many,&many,r#"[{"id":"o19999","value":{"id":"o19999","x":5}}]"#).ok().unwrap()["elements"][19_999]["x"],5);
         assert!(merged(r#"{"elements": {}}"#,head,r#"[{"id":"a","value":{"id":"a"}}]"#).is_err());
         assert!(merged(base,r#"["a"]"#,r#"[{"id":"a","value":{"id":"a"}}]"#).is_err());
     }
