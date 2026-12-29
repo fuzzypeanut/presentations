@@ -209,7 +209,7 @@ it.each([['PPTX', exportPptx, importPptx, 'ppt/media/image1.png'], ['ODP', expor
   'takes the type of a picture in a %s file from its first bytes, not from its name', async (_, write, read, path) => {
     const doc = createPresentation();
     doc.assets.a = { id: 'a', mime: 'image/png', data: 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2xsAAAAASUVORK5CYII=', w: 1, h: 1 };
-    doc.slides[0].elements = [createImage('a', 0, 0, 10, 10)];
+    doc.slides[0].elements = [createImage('a', 0, 0, 10, 10), createImage('a', 20, 0, 10, 10)];
     const file = (await write(doc)).data;
     const load = async (content: string) => {
       const zip = await JSZip.loadAsync(file);
@@ -224,7 +224,9 @@ it.each([['PPTX', exportPptx, importPptx, 'ppt/media/image1.png'], ['ODP', expor
       const [asset] = Object.values(imported.assets);
       expect([asset.mime, asset.data]).toEqual([mime, `data:${mime};base64,${btoa(content)}`]);
       if (mime === 'image/jpeg') expect([asset.w, asset.h]).toEqual([7, 5]);
-      expect(issues.filter((issue) => issue.feature === 'Image format')).toEqual([]);
+      // An SVG stays in the presentation, but is not shown.
+      expect(issues.filter((issue) => issue.feature === 'Image format')).toEqual(mime !== 'image/svg+xml' ? []
+        : [{ severity: 'loss', feature: 'Image format', detail: `${path.split('/').pop()} (${mime}) is kept, but cannot be shown.`, slide: 1, count: 2 }]);
     }
     for (const [content, type] of [['II*\0\x08\0', 'image/tiff'], ['\x01\0\0\0' + '\0'.repeat(36) + ' EMF', 'image/x-emf'], ['not a picture', 'unknown format']]) {
       const { doc: imported, issues } = await load(content);

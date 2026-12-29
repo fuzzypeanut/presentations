@@ -59,7 +59,7 @@ Google Slides remain unverified.
 - **Geometry:** custom geometry (freeforms), unsupported preset shapes (shown as rectangles) and curved connectors (shown as straight lines).
 - **Embedded content:** SmartArt, embedded OLE objects, media (audio and video), ink and comments.
 - **Tables and charts:** merged cells, table styles (the colours are not applied), and combo or unsupported chart types.
-- **Other:** animation effects outside immediate on-click appearances, distinct per-master palettes and fonts, group rotations, linked images, unsupported image formats and image files without content (left out).
+- **Other:** animation effects outside immediate on-click appearances, distinct per-master palettes and fonts, group rotations, linked images, SVG images (kept, but not shown), unsupported image formats and image files without content (left out).
 
 **Reported on export:**
 
@@ -87,7 +87,7 @@ Google Slides remain unverified.
 
 **Reported on import:**
 
-- Gradient fills, freeform geometry, unsupported embedded objects and chart types, linked images, unsupported image formats, image files without content (left out) and animations.
+- Gradient fills, freeform geometry, unsupported embedded objects and chart types, linked images, SVG images (kept, but not shown), unsupported image formats, image files without content (left out) and animations.
 
 ## PDF
 

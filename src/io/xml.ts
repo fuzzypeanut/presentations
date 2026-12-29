@@ -143,6 +143,11 @@ export function importedMime(b: Uint8Array, path: string, slide: number | undefi
   return null;
 }
 
+/** Lists a picture that stays in the presentation although this release does not show its type. */
+export function reportHidden(mime: string, path: string, slide: number | undefined, issues: FidelityIssue[]) {
+  if (mime === 'image/svg+xml') issues.push({ severity: 'loss', feature: 'Image format', detail: `${path.split('/').pop()} (${mime}) is kept, but cannot be shown.`, slide });
+}
+
 export function extFromMime(mime: string): string {
   return ({ 'image/png': 'png', 'image/jpeg': 'jpeg', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/webp': 'webp' } as Record<string, string>)[mime] ?? 'png';
 }
