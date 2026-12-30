@@ -104,6 +104,19 @@ Presentations provides the `org.fuzzypeanut.presentations.resources` 1.0.0 capab
 
 Copies are exported only in the native `.fpslides` format (`application/json`), up to 8 MiB. Standard formats such as PPTX, ODP and PDF are available from the editor's own export, not through the capability. Every request, including each chunk of an export, rechecks the member's current access to the deck, and a copy grants the recipient no access to the original. [Interoperability record](https://github.com/fuzzypeanut/fuzzypeanut/blob/main/docs/evidence/native-interoperability-integration/README.md)
 
+### Content of other applications
+
+Insert → From another application lists the applications that provide tables or pictures (interface `fp.content.provider` 1.0.0, platform PRD 0101). The Shell shows the application's picker. Presentations never runs code or markup of a provider: it checks the table or PNG picture and draws it itself.
+
+- A fixed copy, the default, is part of the presentation. Everybody who can read the presentation can read it. Refresh takes a new copy with the access of the member who refreshes.
+- Live content stores only the reference and the member's own description. Each reader gets the newest content with their own access, and in a slideshow the audience sees what the presenter sees. Earlier revisions show today's content too, and say so. Values that are on the screen stay there until the reader refreshes or opens the presentation again. After that, a reader who lost access sees none.
+
+The object has the type `content` (`src/model/content.ts`). One that breaks a rule is kept and shown as an unknown object. A file with such an object has version 2, which earlier releases refuse. The text of a table is as large as its place allows, at least 6 points. PPTX, ODP and PDF files get an ordinary table or picture without the reference. The library's previews read no live content.
+
+A member adds up to 50 such objects to a presentation. Undo, revisions, drafts and members who add at the same time can take it over that number, and nothing is removed. At most 60 different live sources are read at a time.
+
+The audit records a change that puts in, copies or renews such content as `insert_content` beside the change itself. The source records when it refuses content to a member, because only it knows, and a browser could leave it out.
+
 Pull requests use the platform revision in `compat/suite.json`. Weekly and manually dispatched CI test the same application against the newest platform `v*` tag's contracts and deployment fixtures (main until the first tag). The SDK and design system stay pinned. These checks do not authorize a release or change the suite manifest.
 
 ## Access and earlier versions

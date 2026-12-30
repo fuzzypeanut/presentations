@@ -9,6 +9,8 @@ import { configureFileHost, waitingReports } from './editor/actions';
 import { draftsWritten } from './native/drafts';
 import { openedByReload } from './show/session';
 import { bundledFonts, installFonts } from './native/fonts';
+import type { ContentContext } from '../../sdk-typescript/src/content-sources';
+import { configureContents } from './render/contents.svelte';
 import { HostedPresentations, type Request } from './native/services';
 import '@fontsource/roboto/latin-400.css';
 import '@fontsource/roboto/latin-500.css';
@@ -30,7 +32,7 @@ import './styles/app.css';
 
 declare const presentationsStyles: string;
 
-interface Context {
+interface Context extends ContentContext {
   organization: string;
   location: string;
   user: {actorId: string};
@@ -91,7 +93,10 @@ export async function mount(target: HTMLElement, context: Context) {
     open: id => navigate('/presentation/' + id),
     library: () => navigate('/'),
   });
+  // The previews of the library read nothing from other applications.
+  if (route) configureContents(context);
   function dispose() {
+    configureContents();
     ed.configurePreferences(undefined);
     configureFileHost(undefined);
     ed.presenting = null;

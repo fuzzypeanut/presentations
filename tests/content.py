@@ -127,6 +127,23 @@ def groups():
     print("PASS many shared groups do not end the lists of other members")
 
 
+def inserted():
+    """Content of another application (platform PRD 0101). run-settings.sh counts the audit records."""
+    def content(name="one", **fields):
+        return {**dict(id=name, type="content", interface="fp.content.provider", major=1, provider="org.example.sheets", source="Sheets",
+                       reference="a-1", live=False, alt="Costs", title="Costs", takenAt="2026-12-30T10:00:00.000Z", outdated=False,
+                       table=dict(columns=1, rows=[[dict(text="5")]]), picture=None, x=0, y=0, w=100, h=50, rotation=0, opacity=1), **fields}
+    deck = str(uuid4())
+    request("decks", dict(operation="create", id=deck, requestId=str(uuid4()), title="Inserted", slideCount=1, parts=[
+        dict(key="meta", body=meta(["first"], [])), dict(key="slide:first", body=slide("content"))]), method="POST")
+    # Inserted, moved, refreshed, another one, one removed.
+    for revision, elements in enumerate(([content()], [content(x=5)], [content(takenAt="2026-12-31T10:00:00.000Z")],
+                                         [content(takenAt="2026-12-31T10:00:00.000Z"), content("two", live=True, title=None, takenAt=None, table=None)],
+                                         [content("two", live=True, title=None, takenAt=None, table=None)]), 1):
+        save(deck, revision, ("slide:first", dict(id="first", elements=elements, notes="")))
+    assert [item["operation"] for item in request(f"decks?id={deck}&history=true")["items"]][0] == "save"
+
+
 def audited():
     """The next start of the service delivers its audit records to the stub below."""
     config = json.loads((root/"application.json").read_text())
@@ -162,4 +179,4 @@ def audit():
 
 
 if __name__ == "__main__":
-    {"abandoned": abandoned, "audit": audit, "audited": audited, "groups": groups, "star": star, "stopped": stopped, "locked": locked, "prepare": prepare, "readers": lambda: readers(sys.argv[2])}[sys.argv[1]]()
+    {"abandoned": abandoned, "audit": audit, "audited": audited, "groups": groups, "star": star, "stopped": stopped, "locked": locked, "inserted": inserted, "prepare": prepare, "readers": lambda: readers(sys.argv[2])}[sys.argv[1]]()

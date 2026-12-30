@@ -37,7 +37,7 @@
   async function waitForImages() {
     const imgs = [...document.querySelectorAll<HTMLImageElement>('.print-root img')];
     await Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; }))));
-    while (document.querySelector('.print-root canvas:not([data-ready])')) await new Promise((r) => setTimeout(r, 50));
+    while (document.querySelector('.print-root canvas:not([data-ready]), .print-root [aria-busy=true]')) await new Promise((r) => setTimeout(r, 50));
     await document.fonts?.ready;
   }
 

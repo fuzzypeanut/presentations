@@ -25,6 +25,7 @@ src/
   - `table`
   - `chart`
 
+- `ContentElement`: a table or picture of another application; see `model/content.ts` and `render/contents.svelte.ts`.
 - `UnknownElement`: an object of a later release. It is kept as it is stored; see `model/unknown.ts`.
 
 Conventions:

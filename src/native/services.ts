@@ -1,5 +1,6 @@
 import type { DocumentSummary, PersistenceAdapter, RevisionHistoryAdapter } from '../adapters/interfaces';
 import { createPresentation } from '../model/defaults';
+import { isContent } from '../model/content';
 import { incomplete, inspect, normalize, normalizeSlide, pruneAssets } from '../model/serialize';
 import { mergePresentations } from './merge';
 import { transient, watched } from './availability';
@@ -173,7 +174,10 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     const ids = new Set<string>();
     for (const page of [slide, ...bare.layouts, ...bare.masters]) {
       if (page.background?.image) ids.add(page.background.image);
-      for (const element of page.elements) if (element.type === 'image') ids.add(element.assetId);
+      for (const element of page.elements) {
+        if (element.type === 'image') ids.add(element.assetId);
+        else if (isContent(element) && element.picture) ids.add(element.picture.assetId);
+      }
     }
     return normalize({ ...bare, assets: await this.assets(assetIds.filter(id => ids.has(id)), key => this.part(item.id, key, item.revision)) });
   }

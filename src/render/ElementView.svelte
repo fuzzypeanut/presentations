@@ -5,6 +5,7 @@
   import { placeholderPrompt } from '../model/defaults';
   import { resolveColor } from '../model/util';
   import { isEmptyBody } from '../model/text';
+  import ContentBox from './ContentBox.svelte';
   import Picture from './Picture.svelte';
   import TextBlock from './TextBlock.svelte';
   import type { EditingState } from './types';
@@ -171,6 +172,8 @@
         {/each}
       </tbody>
     </table>
+  {:else if el.type === 'content'}
+    <ContentBox {el} {theme} {assets} {density} {flip} />
   {:else if el.type === 'chart'}
     <svg class="fp-chart" width={el.w} height={el.h} aria-label={el.title || 'Chart'} role="img">
       {#each chartPrims(el, theme) as p}

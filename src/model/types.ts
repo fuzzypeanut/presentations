@@ -7,6 +7,8 @@
  * font sizes and paragraph spacing are points, angles are degrees clockwise.
  */
 
+import type { ContentTable } from '../../../sdk-typescript/src/content';
+
 /** '#rrggbb' or a theme reference such as 'theme:accent1'. */
 export type ColorRef = string;
 /** A family name or 'theme:heading' / 'theme:body'. */
@@ -193,6 +195,30 @@ export interface ChartElement extends ElementBase {
 }
 
 /**
+ * A table or a picture of another application (PRD 0101). A change replaces its values as a whole. A fixed one has a copy of
+ * them. A live one has no value of its source, not even its name. Read it with `isContent` (content.ts).
+ */
+export interface ContentElement extends ElementBase {
+  type: 'content';
+  interface: 'fp.content.provider';
+  major: 1;
+  /** The application that provides it, and what it was called. */
+  provider: string;
+  source: string;
+  reference: string;
+  live: boolean;
+  /** Describes the content. In a live element the member wrote it. */
+  alt: string;
+  title: string | null;
+  takenAt: string | null;
+  /** The source had changed since `takenAt` when the copy was taken. */
+  outdated: boolean;
+  table: ContentTable | null;
+  /** `scale` is the number of pixels of the file for each pixel of its natural size. */
+  picture: { assetId: string; scale: number } | null;
+}
+
+/**
  * An object that this release cannot read. Its real `type` is any other string, and any other field can be missing or
  * of another form. Find it with `isUnknown` (unknown.ts), and never change it.
  */
@@ -200,7 +226,7 @@ export interface UnknownElement extends ElementBase {
   type: 'unknown';
 }
 
-export type SlideElement = ShapeElement | ImageElement | LineElement | TableElement | ChartElement | UnknownElement;
+export type SlideElement = ShapeElement | ImageElement | LineElement | TableElement | ChartElement | ContentElement | UnknownElement;
 export type ElementType = SlideElement['type'];
 
 export interface Background {

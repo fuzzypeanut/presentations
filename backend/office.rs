@@ -97,7 +97,7 @@ impl office::Provider for App {
             Some(data) => {
                 let envelope: Envelope = serde_json::from_slice(data).map_err(|_|office::FAILED)?;
                 if envelope.format != "fuzzypeanut-presentation" { return Err(office::FAILED); }
-                if envelope.version != 1 || envelope.presentation["schema"].as_u64().is_some_and(|schema|schema>1) {
+                if !matches!(envelope.version, 1 | 2) || envelope.presentation["schema"].as_u64().is_some_and(|schema|schema>1) {
                     return Err(NEWER);
                 }
                 envelope.presentation
@@ -139,6 +139,8 @@ impl office::Provider for App {
     }
 }
 
+const HEAD: &str = r#"{"format":"fuzzypeanut-presentation","version":1"#;
+
 /// The file: the deck with its slides and embedded files. The parts keep the text that they have in the database, without its
 /// spaces.
 async fn join(load: &mut Snapshot<'_,'_>, title: &str) -> Result<Vec<u8>,office::Fault> {
@@ -150,7 +152,7 @@ async fn join(load: &mut Snapshot<'_,'_>, title: &str) -> Result<Vec<u8>,office:
     header.insert("title".into(),&title);
     header.retain(|key,_|key!="slides" && key!="assets");
     let header = serde_json::to_string(&header).map_err(|_|office::UNAVAILABLE)?;
-    let mut data = format!("{{\"format\":\"fuzzypeanut-presentation\",\"version\":1,\"presentation\":{},\"slides\":[",&header[..header.len()-1]);
+    let mut data = format!("{HEAD},\"presentation\":{},\"slides\":[",&header[..header.len()-1]);
     for (place,id) in slides.iter().enumerate() {
         if place>0 { data.push(','); }
         data.push_str(&load.part(&format!("slide:{id}")).await?);
@@ -172,6 +174,12 @@ async fn join(load: &mut Snapshot<'_,'_>, title: &str) -> Result<Vec<u8>,office:
         data.push_str("\"}");
     }
     data.push_str("}}}");
+    // As in src/model/serialize.ts: earlier releases refuse content of other applications. A text of a member has a backslash
+    // before each quotation mark, so it cannot be found here.
+    if data.contains(r#""type":"content""#) {
+        let at = HEAD.len() - 1;
+        data.replace_range(at..=at,"2");
+    }
     let data = data.into_bytes();
     if data.len()>CONTRACT_LIMIT { return Err(office::TOO_LARGE); }
     Ok(data)

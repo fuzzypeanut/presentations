@@ -34,7 +34,7 @@ export interface MenuItem {
 export interface Toast { id: number; text: string; kind: 'info' | 'error' }
 
 export type DialogKind =
-  | 'pageSetup' | 'link' | 'shortcuts' | 'versions' | 'open' | 'report' | 'theme' | 'perf' | 'about' | 'chartData' | 'rename' | 'background' | 'image-url';
+  | 'pageSetup' | 'link' | 'shortcuts' | 'versions' | 'open' | 'report' | 'theme' | 'perf' | 'about' | 'chartData' | 'rename' | 'background' | 'image-url' | 'content';
 
 export interface UiPrefs {
   grid: boolean;

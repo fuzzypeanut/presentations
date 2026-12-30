@@ -174,7 +174,7 @@ describe('known objects with settings of a later release', () => {
 
 describe('files that this release cannot read safely', () => {
   it('refuses a newer version', () => {
-    expect(() => deserialize(file(later(), 2))).toThrow('newer version');
+    expect(() => deserialize(file(later(), 3))).toThrow('newer version');
     expect(() => deserialize(file({ ...later(), schema: 2 }))).toThrow('newer version');
     expect(() => deserialize(JSON.stringify({ ...JSON.parse(file(later())), encryption: {} }))).toThrow('newer version');
   });

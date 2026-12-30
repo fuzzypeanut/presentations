@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ed } from '../editor/store.svelte';
+  import { liveContents } from '../model/content';
   import RecipientPicker, {type ShareRecipient} from '../../../design-system/src/RecipientPicker.svelte';
   import type { Grant, HostedPresentations, Review, Role } from './services';
 
@@ -153,6 +154,7 @@
       })}>Confirm restore</button>
       <button onclick={() => pendingRestore = null}>Cancel</button>
     {/if}
+    {#if liveContents(ed.doc).length}<p>Live content of other applications shows today's data, also in an old revision.</p>{/if}
     {#if paused}<p role="status">Many large changes were made in the last 30 days. Until space is free again, the revision before a large change is not always kept. Revisions at regular intervals are still kept.</p>{/if}
     <ul>{#each shown as revision (revision.id)}
       <li><span>{revision.label} · {new Date(revision.created).toLocaleString()}</span>

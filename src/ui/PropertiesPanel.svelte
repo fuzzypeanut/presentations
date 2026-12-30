@@ -14,6 +14,7 @@
   import ColorPicker from './ColorPicker.svelte';
   import Icon from './Icon.svelte';
   import { orderItems } from '../editor/menus';
+  import { contentItems } from '../editor/contents';
 
   const sel = $derived(ed.selected);
   const one = $derived(sel.length === 1 ? sel[0] : null);
@@ -95,7 +96,7 @@
       if (t) return t.length > 28 ? t.slice(0, 28) + '…' : t;
       return el.textBox ? 'Text box' : SHAPE_LABELS[el.shape];
     }
-    return { image: 'Image', line: 'Line', table: 'Table', chart: 'Chart' }[el.type];
+    return { image: 'Image', line: 'Line', table: 'Table', chart: 'Chart', content: 'Inserted content' }[el.type];
   };
   let effect = $state<AnimationEffect>('fade');
 
@@ -322,6 +323,16 @@
               <NumField label="Font size" unit="pt" min={6} max={40} value={one.fontSize} oncommit={(v) => upd('Chart font size', { fontSize: v })} />
             </div>
             <button class="btn small" onclick={() => (ed.dialog = { kind: 'chartData', data: { id: one.id } })}><Icon name="table" size={16} /> Edit data…</button>
+          </section>
+        {/if}
+
+        {#if one?.type === 'content'}
+          <section>
+            <h3>Inserted content</h3>
+            <p class="muted small">{one.live ? 'Live content' : 'A fixed copy'} from {one.source}. {one.alt}</p>
+            <div class="row wrap">
+              {#each contentItems(one) as item (item.label)}<button class="btn small" disabled={item.disabled} onclick={item.action}>{item.label}</button>{/each}
+            </div>
           </section>
         {/if}
 

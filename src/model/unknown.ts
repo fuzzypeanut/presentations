@@ -5,13 +5,15 @@
 import type { FidelityIssue } from '../adapters/interfaces';
 import type { Rect } from './geometry';
 import { TRANSITION_LABELS } from './animation';
+import { isContent } from './content';
+import { withoutContent } from './plainContent';
 import { SHAPE_KINDS } from './types';
 import type { Layout, Master, Presentation, Slide, SlideElement, TextBody, UnknownElement } from './types';
 import { deepClone, isEmbeddedRaster } from './util';
 
 const KNOWN = ['shape', 'image', 'line', 'table', 'chart'];
 
-export const isUnknown = (e: SlideElement): e is UnknownElement => !KNOWN.includes(e.type);
+export const isUnknown = (e: SlideElement): e is UnknownElement => !KNOWN.includes(e.type) && !isContent(e);
 
 export const UNKNOWN_TEXT = 'This version of Presentations cannot show or change this object. It is kept as it is.';
 
@@ -24,7 +26,9 @@ export function unknownBox(e: UnknownElement): Rect {
 const ARROWS = ['none', 'arrow', 'triangle', 'oval', 'diamond'];
 
 /** The part of a document that can be exported to another format, and a report of what is left out or replaced. */
-export function withoutUnknown(doc: Presentation): { doc: Presentation; issues: FidelityIssue[] } {
+export function withoutUnknown(stored: Presentation): { doc: Presentation; issues: FidelityIssue[] } {
+  // Who exports live content has put in its place before what the member sees (editor/contents.ts).
+  const doc = withoutContent(stored, (e) => e.alt);
   const issues: FidelityIssue[] = [];
   const assets = Object.fromEntries(Object.entries(doc.assets).filter(([, asset]) => isEmbeddedRaster(asset.data)));
 

@@ -443,6 +443,23 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
     if expected.is_some() && action != "delete" {
         sqlx::query("SELECT settle_deck($1,$2,$3,$4)").bind(org).bind(id).bind(who.sub).bind(action == "restore").execute(&mut *tx).await?;
     }
+    if matches!(action, "create" | "save") {
+        // A second record for the audit when the change put in or renewed content of another application (PRD 0101). A copy on
+        // another slide counts too.
+        sqlx::query(
+            "WITH content AS (
+                 SELECT p.revision,ARRAY[e->'id',e->'provider',e->'reference',e->'live',e->'takenAt',e->'table',e->'picture'] AS element
+                 FROM deck_part p CROSS JOIN LATERAL jsonb_array_elements(
+                     CASE WHEN jsonb_typeof(p.body->'elements')='array' THEN p.body->'elements' ELSE '[]' END) e
+                 WHERE p.organization=$1 AND p.actor=$8 AND p.deck_id=$5 AND p.part LIKE 'slide:%' AND (p.revision=$7 OR p.superseded=$7)
+                   AND p.body @> '{\"elements\":[{\"type\":\"content\"}]}' AND e->>'type'='content')
+             INSERT INTO deck_mutation (organization,actor,request_id,digest,deck_id,action,revision)
+             SELECT $1,$2,$3,$4,$5,$6,$7 WHERE EXISTS (
+                 SELECT FROM content new WHERE revision=$7
+                 AND NOT EXISTS (SELECT FROM content old WHERE old.revision<$7 AND old.element IS NOT DISTINCT FROM new.element))",
+        ).bind(org).bind(who.sub).bind(Uuid::new_v4()).bind(digest.as_slice()).bind(id).bind("insert_content")
+         .bind(next).bind(owner).execute(&mut *tx).await?;
+    }
     sqlx::query(
         "INSERT INTO deck_mutation (organization,actor,request_id,digest,deck_id,action,revision)
          VALUES ($1,$2,$3,$4,$5,$6,$7)",

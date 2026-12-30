@@ -2,6 +2,7 @@
 import { ed, type MenuItem } from './store.svelte';
 import * as A from './actions';
 import * as C from '../model/commands';
+import { contentItems, providerItems, selectedContent } from './contents';
 import { SHAPE_KINDS, type ShapeKind } from '../model/types';
 import { SAMPLES } from '../samples';
 import { THEMES } from '../model/themes';
@@ -163,6 +164,7 @@ export function menubar(): { id: string; label: string; items: () => MenuItem[] 
           { label: 'Line', action: () => A.insertChart('line') },
           { label: 'Pie', action: () => A.insertChart('pie') },
         ] },
+        ...providerItems(),
         sep,
         { label: 'Link', shortcut: k('Mod+K'), action: () => (ed.dialog = { kind: 'link' }), disabled: !ed.selection.length && !ed.editing },
         sep,
@@ -177,7 +179,9 @@ export function menubar(): { id: string; label: string; items: () => MenuItem[] 
       label: 'Format',
       items: () => {
         const textSel = !!ed.editing || ed.selected.some((e) => e.type === 'shape' || e.type === 'table');
+        const content = selectedContent();
         return [
+          ...(content ? [{ label: 'Inserted content', submenu: contentItems(content), testId: 'menu-content' }, sep] : []),
           { label: 'Text', disabled: !textSel, submenu: [
             { label: 'Bold', shortcut: k('Mod+B'), action: () => A.toggleStyle('bold') },
             { label: 'Italic', shortcut: k('Mod+I'), action: () => A.toggleStyle('italic') },
@@ -331,6 +335,8 @@ export function canvasContextMenu(cell?: [number, number] | null): MenuItem[] {
       sep,
     );
   }
+  const content = selectedContent();
+  if (content) items.push(...contentItems(content), sep);
   if (one?.type === 'chart') items.push({ label: 'Edit chart data', action: () => (ed.dialog = { kind: 'chartData', data: { id: one.id } }) }, sep);
   items.push(
     { label: 'Order', submenu: orderItems() },

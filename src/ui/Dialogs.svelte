@@ -9,10 +9,16 @@
   import { MOD } from '../editor/menus';
   import { safeUrl } from '../model/util';
   import type { ChartElement } from '../model/types';
+  import { liveContents } from '../model/content';
+  import type { ContentRequest } from '../editor/contents';
+  import ContentForm from './ContentForm.svelte';
   import Icon from './Icon.svelte';
 
   const d = $derived(ed.dialog);
   const close = () => (ed.dialog = null);
+
+  const request = $derived(d?.kind === 'content' ? d.data!.request as ContentRequest : undefined);
+  const contentTitle = (r: ContentRequest) => ({ insert: 'Insert from ' + r.source, refresh: 'Refresh content', fix: 'Store a fixed copy', edit: 'Description' })[r.mode];
 
   const titles: Record<string, string> = {
     pageSetup: 'Page setup',
@@ -263,14 +269,16 @@
 {#if d}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && close()} onkeydown={onkey}>
-    <div class="dialog" class:wide={d.kind === 'chartData' || d.kind === 'shortcuts' || d.kind === 'about' || d.kind === 'report'} role="dialog" aria-modal="true" aria-labelledby="dlg-title" data-testid="dialog-{d.kind}" use:focusFirst>
+    <div class="dialog" class:wide={d.kind === 'chartData' || d.kind === 'shortcuts' || d.kind === 'about' || d.kind === 'report'} role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby={request?.content ? 'dlg-who' : undefined} data-testid="dialog-{d.kind}" use:focusFirst>
       <header>
-        <h2 id="dlg-title">{d.kind === 'report' ? d.data?.title ?? titles.report : d.kind === 'rename' && d.data?.layoutId ? 'Rename layout' : titles[d.kind]}</h2>
+        <h2 id="dlg-title">{request ? contentTitle(request) : d.kind === 'report' ? d.data?.title ?? titles.report : d.kind === 'rename' && d.data?.layoutId ? 'Rename layout' : titles[d.kind]}</h2>
         <button class="icon-btn" aria-label="Close" onclick={close}><Icon name="close" /></button>
       </header>
 
       <div class="content">
-        {#if d.kind === 'pageSetup'}
+        {#if request}
+          <ContentForm {request} who="dlg-who" onclose={close} />
+        {:else if d.kind === 'pageSetup'}
           <label class="field">
             <span>Slide size</span>
             <select class="input" bind:value={sizeId} data-testid="page-size">
@@ -335,6 +343,7 @@
             <input class="input grow" bind:value={versionLabel} placeholder="Name this version" data-testid="version-label" />
             <button class="btn primary" type="submit" data-testid="save-version">Save version</button>
           </form>
+          {#if liveContents(ed.doc).length}<p class="muted">Live content of other applications shows today's data, also in an old version.</p>{/if}
           {#if loading}
             <p class="muted">Loading…</p>
           {:else if !revs.length}
@@ -455,7 +464,7 @@
         {/if}
       </div>
 
-      <footer>
+      {#if !request}<footer>
         {#if d.kind === 'pageSetup'}
           <button class="btn" onclick={close}>Cancel</button>
           <button class="btn primary" data-testid="page-apply" onclick={applyPageSetup}>Apply</button>
@@ -475,7 +484,7 @@
         {:else}
           <button class="btn primary" onclick={close}>Close</button>
         {/if}
-      </footer>
+      </footer>{/if}
     </div>
   </div>
 {/if}

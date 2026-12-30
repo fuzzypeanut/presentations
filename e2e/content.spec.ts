@@ -1,0 +1,176 @@
+import { readFileSync } from 'node:fs';
+import { join } from 'node:path';
+import type { Page } from '@playwright/test';
+import JSZip from 'jszip';
+import { test, expect, openApp, ed, menu } from './fixtures';
+
+/** SHELL_CSP of components/gateway/src/browser.rs in the platform. */
+const POLICY = "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'";
+
+/** An empty slide, and two providers that the editor does not know. The second one is hostile. */
+async function open(page: Page) {
+  await page.context().route('https://fp.test/index.html*', (route) =>
+    route.fulfill({ body: readFileSync(join(process.cwd(), 'dist/index.html')), contentType: 'text/html', headers: { 'content-security-policy': POLICY } }));
+  await openApp(page);
+  await ed(page, (e) => e.exec('test', (d: any) => { d.slides.find((s: any) => s.id === e.currentSlideId).elements = []; }));
+  await page.evaluate(() => {
+    const canvas = document.createElement('canvas');
+    canvas.width = 400;
+    canvas.height = 200;
+    const context = canvas.getContext('2d')!;
+    context.fillStyle = '#ff0000';
+    context.fillRect(0, 0, 400, 200);
+    const about = (name: string) => ({ name, alt: 'About ' + name, takenAt: '2026-12-30T10:00:00.000Z', outdated: false });
+    const state = (window as any).provider = { access: true, value: '5', choice: 'small', opened: [] as string[] };
+    const answers: Record<string, () => object> = {
+      small: () => ({ ...about('Budget'), kind: 'table', table: { columns: 2, rows: [[{ text: 'Item', header: 'column' }, { text: 'Price', header: 'column', align: 'right' }], [{ text: 'Rent' }, { text: state.value, align: 'right' }]] } }),
+      picture: () => ({ ...about('Chart'), kind: 'picture', picture: { png: canvas.toDataURL('image/png').split(',')[1], width: 400, height: 200, scale: 2 } }),
+      hostile: () => ({ ...about('<img src=x onerror=alert(1)>'), kind: 'table', table: { columns: 1, rows: [[{ text: '<script>alert(1)</script><a href="https://example.org">x</a>' }]] } }),
+    };
+    const provider = (pluginId: string, name: string) => ({ pluginId, name, version: '1.0.0', interface: 'fp.content.provider', major: 1 });
+    // The Shell's mount context, with the answers of the providers in place of their services.
+    const context_ = {
+      signal: new AbortController().signal,
+      services: { providers: async () => [], request: async () => ({}) },
+      content: {
+        pick: async (id: string) => ({ reference: id.endsWith('other') ? 'hostile' : state.choice, name: 'x', live: true }),
+        open: async (_: string, reference: string) => { state.opened.push(reference); return true; },
+      },
+    };
+    const contents = (window as any).__fpContents;
+    contents.configureContents(context_);
+    Object.assign(contents.contents.host, {
+      providers: async () => [provider('org.example.figures', 'Figures'), provider('org.example.other', 'Other')],
+      read: async (_: string, reference: string) => {
+        if (!state.access) throw new Error('no');
+        return answers[reference]();
+      },
+    });
+    return contents.contents.find();
+  });
+}
+
+const choose = (page: Page, choice: string) => page.evaluate((choice) => { (window as any).provider.choice = choice; }, choice);
+const elements = (page: Page) => ed(page, (e) => e.elements.filter((x: any) => x.type === 'content'));
+const content = (page: Page) => page.getByTestId('slide-host').locator('.fp-content');
+async function insert(page: Page, choice = 'small', from = 'Figures') {
+  await choose(page, choice);
+  await menu(page, 'insert', '#insert-from', from);
+  await expect(page.getByRole('dialog', { name: 'Insert from ' + from })).toBeVisible();
+}
+const apply = (page: Page) => page.getByTestId('content-apply').click();
+
+test.describe('content of other applications', () => {
+  test('the dialog says who sees it, and a fixed copy has header cells and a name', async ({ app }) => {
+    await open(app);
+    await insert(app);
+    const dialog = app.getByRole('dialog');
+    await expect(dialog).toHaveAccessibleDescription(/Everybody who can read this presentation sees this content/);
+    await expect(dialog.getByRole('radio', { name: 'Fixed copy' })).toBeChecked();
+    await dialog.getByRole('textbox').fill('');
+    await apply(app);
+    await expect(dialog.getByRole('textbox')).toBeFocused();
+    await expect(dialog.getByRole('alert')).toHaveText('Enter a description.');
+    await dialog.getByRole('textbox').fill('The budget');
+    await apply(app);
+    await expect(dialog).toHaveCount(0);
+    const group = app.getByTestId('slide-host').getByRole('group', { name: 'Table from Figures: Budget' });
+    await expect(group.getByRole('columnheader')).toHaveText(['Item', 'Price']);
+    // Everything of the table is within its place.
+    const [table, body] = await Promise.all([group.getByRole('table').boundingBox(), group.locator('.fp-content-body').boundingBox()]);
+    expect(table!.height).toBeLessThanOrEqual(body!.height + 1);
+    await expect(app.getByTestId('canvas')).toBeFocused();
+    await app.keyboard.press('Control+z');
+    expect(await elements(app)).toEqual([]);
+  });
+
+  test('Escape inserts nothing and the focus returns to the slide', async ({ app }) => {
+    await open(app);
+    await insert(app);
+    await app.keyboard.press('Escape');
+    await expect(app.getByRole('dialog')).toHaveCount(0);
+    expect(await elements(app)).toEqual([]);
+    await expect(app.getByTestId('canvas')).toBeFocused();
+  });
+
+  test('live content shows nothing without access and becomes fixed only as a new choice', async ({ app }) => {
+    await open(app);
+    await insert(app);
+    await app.getByRole('radio', { name: 'Live content' }).check();
+    await expect(app.getByRole('textbox', { name: /^Description/ })).toHaveValue('');
+    await app.getByRole('textbox', { name: /^Description/ }).fill('Our budget');
+    await apply(app);
+    await expect(content(app).getByRole('cell', { name: 'Rent' })).toBeVisible();
+    expect(JSON.stringify(await elements(app))).not.toMatch(/Budget"|Rent/);
+    await app.evaluate(() => { (window as any).provider.access = false; });
+    await menu(app, 'format', '#menu-content', '#content-refresh');
+    await expect(content(app)).toHaveText(/^\s*Live content from Figures\./);
+    await expect(content(app).getByRole('cell')).toHaveCount(0);
+    await app.evaluate(() => { (window as any).provider.access = true; });
+    await menu(app, 'format', '#menu-content', '#content-fix');
+    await expect(app.getByRole('dialog', { name: 'Store a fixed copy' })).toBeVisible();
+    await apply(app);
+    expect(await elements(app)).toMatchObject([{ live: false, title: 'Budget' }]);
+  });
+
+  test('a picture is drawn under the policy of the Shell, and markup of a provider is only text', async ({ app }) => {
+    await open(app);
+    await insert(app, 'picture');
+    await apply(app);
+    const canvas = content(app).locator('canvas');
+    await expect(canvas).toHaveAttribute('data-ready', 'true');
+    expect(await canvas.evaluate((one: HTMLCanvasElement) => [...one.getContext('2d')!.getImageData(one.width / 2, one.height / 2, 1, 1).data])).toEqual([255, 0, 0, 255]);
+    await insert(app, '', 'Other');
+    await apply(app);
+    await expect(content(app).getByRole('cell')).toHaveText('<script>alert(1)</script><a href="https://example.org">x</a>');
+    await expect(content(app).locator('script, a, img')).toHaveCount(0);
+  });
+
+  test('copy and paste keep the element, and other programs get a table', async ({ app }) => {
+    await open(app);
+    await insert(app);
+    await apply(app);
+    await expect(content(app)).toHaveCount(1);
+    const html = await app.evaluate(() => {
+      const data = new DataTransfer();
+      document.activeElement!.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
+      return data.getData('text/html');
+    });
+    expect(html).toBe('<table><tr><th>Item</th><th style="text-align:right">Price</th></tr><tr><td>Rent</td><td style="text-align:right">5</td></tr></table>');
+    await app.keyboard.press('Control+c');
+    await app.keyboard.press('Control+v');
+    await expect(content(app)).toHaveCount(2);
+    const [first, second] = await elements(app);
+    expect(second).toEqual({ ...first, id: second.id, x: second.x, y: second.y });
+  });
+
+  test('the slideshow shows it, and PPTX and ODP get an ordinary table without the source', async ({ app }) => {
+    await open(app);
+    await insert(app);
+    await apply(app);
+    await expect(app.getByRole('dialog')).toHaveCount(0);
+    for (const format of ['pptx', 'odp', 'pdf']) {
+      const event = app.waitForEvent('download');
+      await menu(app, 'file', '#menu-download', '#download-' + format);
+      const path = test.info().outputPath('saved.' + format);
+      await (await event).saveAs(path);
+      const report = app.locator('[role="dialog"]').getByRole('button', { name: 'Close' }).last();
+      if (await report.isVisible().catch(() => false)) await report.click();
+      if (format === 'pdf') continue;
+      const zip = await JSZip.loadAsync(readFileSync(path));
+      const text = (await Promise.all(Object.values(zip.files).filter((file) => file.name.endsWith('.xml')).map((file) => file.async('string')))).join('');
+      expect(text).toContain('Rent');
+      expect(text).not.toContain('org.example');
+    }
+    await app.evaluate(() => (globalThis as any).__fpActions.present('show', false));
+    await expect(app.getByTestId('show-slide').getByRole('cell', { name: 'Rent' })).toBeVisible();
+  });
+
+  test('the source opens from the panel', async ({ app }) => {
+    await open(app);
+    await insert(app);
+    await apply(app);
+    await app.getByRole('button', { name: 'Open in Figures' }).click();
+    await expect.poll(() => app.evaluate(() => (window as any).provider.opened)).toEqual(['small']);
+  });
+});

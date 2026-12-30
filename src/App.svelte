@@ -22,6 +22,7 @@
   import StatusBar from './ui/StatusBar.svelte';
   import Slideshow from './show/Slideshow.svelte';
   import PreviewOverlay from './show/PreviewOverlay.svelte';
+  import { configureContents, contents } from './render/contents.svelte';
   import { savedShow, saveShow } from './show/session';
 
   import ReviewPanel from './native/ReviewPanel.svelte';
@@ -98,6 +99,7 @@
         disposeChanges?.();
         ed.presenting = null;
         saveShow(id);
+        contents.clear();
         ed.replaceDoc(createPresentation());
         ed.saveState = 'saved';
         return;
@@ -324,6 +326,7 @@
     (globalThis as any).__fpReady = () => ready;
     // Test and automation hook (also handy from the console).
     (globalThis as any).__fpActions = A;
+    (globalThis as any).__fpContents = { configureContents, contents };
     }
     return () => {
       active = false;

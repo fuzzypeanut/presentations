@@ -9,6 +9,8 @@ import { applyParagraphProps, orderRange } from '../model/text';
 import { measureTextHeights } from './measure';
 import { MAX_COLUMNS, MAX_ROWS, tablesFromHtml } from './pastedTable';
 import { isEmbeddedRaster, uid } from '../model/util';
+import { isContent, liveContents } from '../model/content';
+import { confirmLiveContent, plainPresentation, roomForContents } from './liveContent';
 import { adapters, blobToDataUrl } from '../adapters/local';
 import { deserialize, inspect, pruneAssets, serialize } from '../model/serialize';
 import { transient } from '../native/availability';
@@ -75,6 +77,7 @@ export function newSlide(layoutId?: string) {
 
 export function duplicateSlides() {
   const ids = ed.selectedSlideIds.length ? ed.selectedSlideIds : [ed.slide.id];
+  if (!roomForContents(ed.doc.slides.filter((s) => ids.includes(s.id)).flatMap((s) => s.elements))) return;
   const newIds = ids.map(() => uid('slide'));
   if (ed.exec(ids.length > 1 ? 'Duplicate slides' : 'Duplicate slide', C.duplicateSlides(ids, newIds))) ed.goToSlide(newIds[newIds.length - 1]);
 }
@@ -286,7 +289,10 @@ export const CLIP_MIME = 'web application/x-fp-slides';
 
 function assetsFor(els: SlideElement[]) {
   const out: Presentation['assets'] = {};
-  for (const e of els) if (e.type === 'image' && ed.doc.assets[e.assetId]) out[e.assetId] = ed.doc.assets[e.assetId];
+  for (const e of els) {
+    const id = e.type === 'image' ? e.assetId : isContent(e) ? e.picture?.assetId : undefined;
+    if (id && ed.doc.assets[id]) out[id] = ed.doc.assets[id];
+  }
   return out;
 }
 
@@ -330,6 +336,7 @@ export function paste(json?: string | null) {
     const layoutIds = new Set(ed.doc.layouts.map((l) => l.id));
     const slides = clip.slides.map((s) => (layoutIds.has(s.layoutId) ? s : { ...s, layoutId: ed.doc.layouts[0].id }));
     const assets = clip.assets;
+    if (!roomForContents(slides.flatMap((s) => s.elements))) return true;
     if (ed.exec('Paste slides', (d) => {
       Object.values(assets).forEach((a) => C.addAsset(a)(d));
       C.insertSlides(slides, at, ids)(d);
@@ -337,6 +344,7 @@ export function paste(json?: string | null) {
     return true;
   }
   const c = clip as Clip;
+  if (!roomForContents(c.elements)) return true;
   const same = c.from === ed.ref.id;
   if (clipboard && clipboard.kind === 'elements') clipboard.pasteCount++;
   const offset = same ? 12 * (clipboard?.kind === 'elements' ? clipboard.pasteCount : 1) : 0;
@@ -353,6 +361,12 @@ export function paste(json?: string | null) {
 /** The service stores a slide of at most 3 MiB. Some room is left for later changes. */
 const MAX_SLIDE_BYTES = 3 * 1024 * 1024 - 64 * 1024;
 const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+
+/** Whether the slide can be stored with this object, in the place of another one. */
+export function fitsSlide(slideId: string, added: SlideElement, removed?: SlideElement): boolean {
+  const slide = ed.doc.slides.find((s) => s.id === slideId);
+  return !!slide && bytes(slide) + bytes(added) - (removed ? bytes(removed) : 0) <= MAX_SLIDE_BYTES;
+}
 
 export function pastePlainText(text: string) {
   const c = center();
@@ -417,6 +431,7 @@ export function deleteSelection(label = 'Delete') {
 
 export function duplicateSelection() {
   if (!ed.selection.length) return duplicateSlides();
+  if (!roomForContents(ed.selected)) return;
   const out: string[] = [];
   ed.exec('Duplicate', C.pasteElements(ed.ref, ed.selected, 12, out));
   ed.select(out);
@@ -686,9 +701,11 @@ export async function exportAs(formatId: string) {
   const fmt = FORMATS.find((f) => f.id === formatId);
   if (!fmt?.export) return;
   ed.endEdit();
+  const native = formatId === 'json';
+  if (!native && !confirmLiveContent()) return;
   const { id } = ed.doc;
   try {
-    const { blob, filename, issues } = await fmt.export(ed.doc);
+    const { blob, filename, issues } = await fmt.export(native || !liveContents(ed.doc).length ? ed.doc : await plainPresentation(ed.doc));
     download(blob, filename);
     if (issues.some((i) => i.severity !== 'info')) {
       waitingReports.set(id, { title: `Exported ${filename}`, issues });
@@ -727,6 +744,7 @@ export async function restoreVersion(revId: string) {
 
 export function printDoc(notes = false) {
   ed.endEdit();
+  if (!confirmLiveContent()) return;
   window.dispatchEvent(new CustomEvent('fp-print', { detail: { notes } }));
 }
 

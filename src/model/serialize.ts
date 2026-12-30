@@ -1,6 +1,7 @@
 import type { Presentation, Slide, SlideElement, TextBody } from './types';
 import { createPresentation, noStroke, textBody } from './defaults';
 import { isEmbeddedRaster, isKeptFile, isObjectId } from './util';
+import { countContents, isContent } from './content';
 import { isUnknown } from './unknown';
 import { THEMES } from './themes';
 
@@ -8,7 +9,9 @@ export const FILE_MAGIC = 'fuzzypeanut-presentation';
 
 /** Serialise to the native JSON format (assets included as data URLs). */
 export function serialize(doc: Presentation, pretty = false): string {
-  return JSON.stringify({ format: FILE_MAGIC, version: 1, presentation: pruneAssets(doc) }, null, pretty ? 2 : 0);
+  // Earlier releases refuse version 2 with a clear message. Without content of other applications they can read the file.
+  const version = countContents(doc) ? 2 : 1;
+  return JSON.stringify({ format: FILE_MAGIC, version, presentation: pruneAssets(doc) }, null, pretty ? 2 : 0);
 }
 
 /** Drop assets nothing refers to. Content that this release cannot read can refer to an asset too, in a field of any name. */
@@ -54,7 +57,7 @@ export function deserialize(json: string): Presentation {
     throw new FormatError('The file is not valid JSON.');
   }
   const { format, version, presentation, ...rest } = raw?.format === FILE_MAGIC ? raw : { presentation: raw };
-  if (format && ((version ?? 1) !== 1 || Object.keys(rest).length)) throw newer();
+  if (format && (![1, 2].includes(version ?? 1) || Object.keys(rest).length)) throw newer();
   const p = presentation;
   if (!p || !Array.isArray(p.slides) || p.slides.length > 1000) throw new FormatError('The file does not contain a presentation.');
   const doc = normalize(p);
@@ -95,6 +98,11 @@ function normElement(e: any): SlideElement | null {
       };
     case 'chart':
       return { ...common, chartType: 'column', title: '', categories: [], series: [], legend: true, dataLabels: false, textColor: 'theme:dk1', fontSize: 12, ...e };
+    case 'content': {
+      // One that breaks a rule stays as it is.
+      const element = { ...common, ...e };
+      return isContent(element) ? element : e;
+    }
     default:
       return e;
   }

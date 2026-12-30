@@ -2,7 +2,9 @@
 import { tick } from 'svelte';
 import { ed } from './store.svelte';
 import * as A from './actions';
+import { contentHtml, isContent, tableText } from '../model/content';
 import { isUnknown } from '../model/unknown';
+import { editContent } from './contents';
 
 const CLIP_TYPE = 'application/x-fp-slides';
 
@@ -297,6 +299,10 @@ export function handleKeydown(e: KeyboardEvent) {
       ed.beginEdit(one.id, null, true);
     } else if (one.type === 'image') ed.cropping = one.id;
     else if (one.type === 'chart') ed.dialog = { kind: 'chartData', data: { id: one.id } };
+    else if (isContent(one)) {
+      e.preventDefault();
+      editContent(one);
+    }
     return;
   }
   // Typing with a shape selected replaces its text (like other editors).
@@ -320,6 +326,8 @@ export function handleCopy(e: ClipboardEvent, cut = false) {
   e.clipboardData.setData(CLIP_TYPE, payload);
   const texts = ed.focusArea === 'slides' ? [] : collectText(payload);
   e.clipboardData.setData('text/plain', texts.join('\n') || ' ');
+  const html = (JSON.parse(payload).elements ?? []).map(contentHtml).join('');
+  if (html) e.clipboardData.setData('text/html', html);
 }
 
 function collectText(payload: string): string[] {
@@ -328,6 +336,8 @@ function collectText(payload: string): string[] {
     const out: string[] = [];
     for (const el of clip.elements ?? []) {
       if (el.type === 'shape') out.push(el.text.paragraphs.map((p: any) => p.runs.map((r: any) => r.text).join('')).join('\n'));
+      // Of a live one, others get only the description.
+      else if (isContent(el)) out.push(el.table ? tableText(el.table) : el.alt);
     }
     return out.filter(Boolean);
   } catch {

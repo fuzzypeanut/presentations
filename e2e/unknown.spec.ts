@@ -138,7 +138,7 @@ test.describe('content of a later release', () => {
   test('refuses a file of a newer version and keeps the open presentation', async ({ app }) => {
     const { content } = await openLater(app);
     const before = await ed(app, (e) => e.doc.id);
-    await openFile(app, { ...content, version: 2, presentation: { ...content.presentation, id: 'newer' } });
+    await openFile(app, { ...content, version: 3, presentation: { ...content.presentation, id: 'newer' } });
     await expect(app.getByText('made with a newer version of Presentations')).toBeVisible();
     expect(await ed(app, (e) => e.doc.id)).toBe(before);
   });

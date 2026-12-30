@@ -11,6 +11,8 @@
   import { createLine, createShape, createTextBox } from '../model/defaults';
   import type { ConnectorEnd, LineElement, SlideElement } from '../model/types';
   import { isUnknown } from '../model/unknown';
+  import { contentName } from '../model/content';
+  import { editContent } from '../editor/contents';
   import { uid } from '../model/util';
   import Picture from '../render/Picture.svelte';
   import SlideView from '../render/SlideView.svelte';
@@ -538,6 +540,7 @@
       placeCaret(e.clientX, e.clientY);
     } else if (el.type === 'image') ed.cropping = id;
     else if (el.type === 'chart') ed.dialog = { kind: 'chartData', data: { id } };
+    else if (el.type === 'content') editContent(el);
   }
 
   function placeCaret(x: number, y: number) {
@@ -769,6 +772,7 @@
         {@const ends = lineEnds(single)}
         {R(Math.hypot(ends[1].x - ends[0].x, ends[1].y - ends[0].y))} px
       {:else}
+        {#if single.type === 'content'}<span class="sr">{contentName(single, single.table ? 'table' : single.picture ? 'picture' : undefined, single.title)}</span>{/if}
         X {R(single.x)} · Y {R(single.y)} · {R(single.w)} × {R(single.h)}{single.rotation ? ` · ${R(single.rotation)}°` : ''}
       {/if}
     </div>
@@ -776,6 +780,14 @@
 </div>
 
 <style>
+  .sr {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
   .canvas-wrap {
     position: relative;
     flex: 1;
