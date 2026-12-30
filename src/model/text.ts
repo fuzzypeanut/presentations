@@ -79,6 +79,24 @@ export function isCollapsed(r: TextRange): boolean {
   return r.start.p === r.end.p && r.start.o === r.end.o;
 }
 
+/** Puts lines of text in place of a range. They get the style of the first character that they replace. */
+export function replaceText(paragraphs: Paragraph[], range: TextRange, lines: string[]): { paragraphs: Paragraph[]; caret: TextPos } {
+  const { start, end } = orderRange(range);
+  const first = paragraphs[start.p];
+  const before = first.runs.map((r) => ({ ...r }));
+  const after = paragraphs[end.p].runs.map((r) => ({ ...r }));
+  const at = splitAt(before, start.o);
+  const style = before[at] ?? before[at - 1];
+  before.splice(at);
+  after.splice(0, splitAt(after, end.o));
+  const last = lines.length - 1;
+  const next = lines.map((text, i) => normalizeParagraph({ ...first, runs: [...(i ? [] : before), { ...style, text }, ...(i === last ? after : [])] }));
+  return {
+    paragraphs: [...paragraphs.slice(0, start.p), ...next, ...paragraphs.slice(end.p + 1)],
+    caret: { p: start.p + last, o: (last ? 0 : start.o) + lines[last].length },
+  };
+}
+
 type StylePatch = { [K in keyof RunStyle]?: RunStyle[K] | null };
 
 function patchRun(r: Run, patch: StylePatch): Run {
@@ -206,11 +224,15 @@ function attrJson(v: unknown): string {
 
 /**
  * Shows markup from textBodyToHtml in `root`. The workspace's content security policy ignores style attributes in
- * markup, so the same declarations are also set through the element, which the policy allows.
+ * markup, and Firefox empties them when they come into the page. So the declarations are read before that and set
+ * through the elements, which the policy allows.
  */
 export function setTextHtml(root: HTMLElement, html: string) {
-  root.innerHTML = html;
-  for (const element of root.querySelectorAll<HTMLElement>('[style]')) element.style.cssText = element.getAttribute('style')!;
+  const template = document.createElement('template');
+  template.innerHTML = html;
+  const styled = [...template.content.querySelectorAll<HTMLElement>('[style]')].map((element) => [element, element.getAttribute('style')!] as const);
+  root.replaceChildren(template.content);
+  for (const [element, css] of styled) element.style.cssText = css;
 }
 
 /** Render a text body to HTML. The same markup is used for display and for contenteditable editing. */
@@ -243,7 +265,7 @@ export function textBodyToHtml(body: TextBody, opts: HtmlOptions): string {
         inner = `<span data-r="{}" data-prompt="${escapeHtml(opts.prompt)}" class="fp-prompt"><br></span>`;
       } else if (text.length === 0) {
         inner = `<span data-r="${attrJson(runStyle(runs[0] ?? {}))}" style="${escapeHtml(runCss(runStyle(runs[0] ?? {}), opts.theme, scale))}"><br></span>`;
-      } else if (text.endsWith(SOFT_BREAK)) inner += '<br>';
+      } else if (text.endsWith(SOFT_BREAK)) inner = inner.replace(/<\/span>$/, '<br></span>');
       return `<p data-p="${attrJson(pp)}"${listAttr} style="${escapeHtml(pcss.join(';'))}">${inner}</p>`;
     })
     .join('');

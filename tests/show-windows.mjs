@@ -701,6 +701,102 @@ const cases = {
     await seen(audience.getByTestId('show-slide'), 50, 25, 'a background in the show');
     assert.deepEqual(await page.evaluate(() => window.refused), []);
   },
+  async 'S24 text has its formatting under the policy of the Shell, everywhere, and is stored with the right size'() {
+    const service = await presentation();
+    const look = {size:30, bold:true, color:'#c00000'};
+    const paragraphs = [{align:'center', runs:[{...look, text:'Centred'}]}, {align:'right', runs:[{size:12, text:'Right'}]}];
+    const box = shape('formatted', '');
+    const cell = () => ({text:{...box.text, paragraphs:[{runs:[{...look, size:40, text:'Cell'}]}]}, fill:null});
+    service.set({'slide:one':{...service.value('slide:one'), elements:[{...box, text:{...box.text, paragraphs}},
+      {...shape('fitted', ''), y:210, h:100, text:{...box.text, autofit:'shrink', paragraphs:[{runs:[{size:40, text:'Fit'}]}, {runs:[{size:40, text:'this'}]}]}},
+      {id:'table', type:'table', x:100, y:320, w:300, h:60, rotation:0, opacity:1, colWidths:[300], borderColor:'#000000', borderWidth:1,
+        rows:[{h:60, cells:[cell()]}]}]}});
+    const context = await member(service);
+    const page = await context.newPage();
+    await page.addInitScript(() => { window.print = () => { window.printing = true; }; });
+    await page.goto(address(service.id));
+    const formatted = (view, what) => eventually(async () => assert.deepEqual(await view.locator('[data-eid=formatted] p').evaluateAll(nodes => nodes.map(node => {
+      const text = getComputedStyle(node.querySelector('span'));
+      return [getComputedStyle(node).textAlign, text.fontSize, text.fontWeight, text.color];
+    })), [['center', '40px', '700', 'rgb(192, 0, 0)'], ['right', '16px', '400', 'rgb(255, 255, 255)']]), what);
+    const stage = page.getByTestId('slide-host');
+    await formatted(stage, 'the slide');
+    await formatted(page.getByTestId('thumb').first(), 'the slide list');
+    await page.evaluate(() => window.dispatchEvent(new CustomEvent('fp-print', {detail:{notes:false}})));
+    await page.waitForFunction(() => window.printing);
+    await formatted(page.locator('.print-page').first(), 'the printed page');
+    await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
+    await page.locator('.print-root').waitFor({state:'detached'});
+    // Sizes come from measured text.
+    const element = id => service.value('slide:one').elements.find(element => element.id === id);
+    const edit = async (id, text) => {
+      await stage.locator('[data-eid=' + id + ']' + (id === 'table' ? ' td' : '')).dblclick();
+      await page.locator('.fp-editing').waitFor();
+      await page.keyboard.press('Control+End');
+      await page.keyboard.type(text);
+      await page.keyboard.press('Escape');
+    };
+    await edit('table', '!');
+    await eventually(() => { assert.equal(element('table').rows[0].cells[0].text.paragraphs[0].runs[0].text, 'Cell!'); assert.ok(element('table').rows[0].h > 60, 'row ' + element('table').rows[0].h); }, 'the height of a row', limit);
+    await edit('fitted', '!');
+    await eventually(() => assert.ok(element('fitted').text.fitScale > 0.25 && element('fitted').text.fitScale < 0.7, 'scale ' + element('fitted').text.fitScale), 'the scale of the text', limit);
+    // An edited text keeps its look and its place when a new paragraph starts.
+    await stage.locator('[data-eid=formatted]').dblclick();
+    await page.locator('.fp-editing').waitFor();
+    await page.keyboard.press('Control+Home');
+    await page.keyboard.press('Enter');
+    await formatted({locator:() => page.locator('.fp-editing p').filter({hasText:/./})}, 'the text after a new paragraph');
+    await page.keyboard.press('Escape');
+    await present(page);
+    const audience = await openAudience(page);
+    await page.evaluate(() => {});
+    for (const view of [page, audience]) await eventually(async () => assert.equal(await view.locator('[data-testid=show-slide] [data-eid=formatted] p').last().evaluate(node => getComputedStyle(node).textAlign), 'right'), 'the show');
+  },
+  async 'S25 text that replaces all text has its formatting and is one paragraph'() {
+    const look = {size:30, bold:true, color:'#c00000'}, replaced = [{align:'center', runs:[{...look, text:'new'}]}];
+    const paragraphs = [{align:'center', runs:[{...look, text:'First'}]}, {runs:[{size:12, text:'second'}]}];
+    const all = page => page.keyboard.press('Control+a');
+    const ways = {
+      'typing':async page => { await all(page); await page.keyboard.type('new'); },
+      'Backspace and typing':async page => { await all(page); await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.type('new'); },
+      'Delete and typing':async page => { await all(page); await page.keyboard.press('Delete'); await page.keyboard.type('new'); },
+      'composed text':async page => { await all(page); await page.keyboard.insertText('new'); },
+      'typing on the selected object':async page => {
+        await page.keyboard.press('Escape');
+        await page.locator('.fp-editing').waitFor({state:'detached'});
+        await page.keyboard.type('new');
+      },
+      'typing after a selection with the mouse':async page => {
+        const {x, y, width, height} = await page.locator('.fp-editing').boundingBox();
+        await page.mouse.move(x + 1, y + 2);
+        await page.mouse.down();
+        await page.mouse.move(x + width / 2, y + height / 2, {steps:4});
+        await page.mouse.move(x + width - 2, y + height - 2, {steps:4});
+        await page.mouse.up();
+        await page.keyboard.type('new');
+      },
+    };
+    for (const kind of ['shape', 'table']) for (const [way, run] of Object.entries(ways)) {
+      const service = await presentation();
+      const box = shape('edited', '');
+      const text = {...box.text, paragraphs};
+      service.set({'slide:one':{...service.value('slide:one'), elements:[kind === 'shape' ? {...box, text}
+        : {id:'edited', type:'table', x:100, y:100, w:300, h:80, rotation:0, opacity:1, colWidths:[300], borderColor:'#000000', borderWidth:1, rows:[{h:80, cells:[{text, fill:null}]}]}]}});
+      const context = await member(service);
+      const page = await context.newPage();
+      await page.goto(address(service.id));
+      await page.getByTestId('slide-host').locator('[data-eid=edited]' + (kind === 'table' ? ' td' : '')).dblclick();
+      await page.locator('.fp-editing').waitFor();
+      // Not a third click of the double click.
+      await page.waitForTimeout(600);
+      await run(page);
+      const stored = () => { const [element] = service.value('slide:one').elements; return (kind === 'shape' ? element.text : element.rows[0].cells[0].text).paragraphs; };
+      await eventually(() => assert.deepEqual(stored(), replaced), kind + ', ' + way, limit);
+      await page.keyboard.press('Control+z');
+      await eventually(() => assert.deepEqual(stored(), paragraphs), kind + ', ' + way + ', undone', limit);
+      await context.close();
+    }
+  },
 };
 let failed = 0;
 const chosen = process.argv.slice(2);
