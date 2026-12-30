@@ -58,10 +58,17 @@
     oninput?.(next.paragraphs);
   }
 
+  /** A triple click in Chromium also selects the end of the paragraph. It stays when other text comes. */
+  function withoutLastBreak(range: TextRange): TextRange {
+    if (range.start.o || range.end.o || isCollapsed(range)) return range;
+    const p = range.end.p - 1;
+    return { start: range.start, end: { p, o: paraText(paragraphsFromDom(root)[p]).length } };
+  }
+
   function handleBeforeInput(e: InputEvent) {
     if (e.isComposing || !e.cancelable) return;
     const remove = e.inputType.startsWith('delete');
-    const lines = remove ? [''] : e.inputType === 'insertText' ? [e.data ?? ''] : e.inputType === 'insertParagraph' ? ['', ''] : e.inputType === 'insertLineBreak' ? [SOFT_BREAK] : null;
+    const lines = remove ? [''] : e.inputType === 'insertText' && e.data ? [e.data] : e.inputType === 'insertParagraph' ? ['', ''] : e.inputType === 'insertLineBreak' ? [SOFT_BREAK] : null;
     let range = selected();
     if (!lines || !range) return;
     if (isCollapsed(range)) {
@@ -73,11 +80,7 @@
       if (!range || isCollapsed(range)) return;
       const { paragraphs, caret } = replaceText(current, range, lines);
       if (paraText(paragraphs[caret.p])) return;
-    } else if (!remove && !range.start.o && !range.end.o) {
-      // A triple click in Chromium also selects the end of the paragraph, which stays.
-      const p = range.end.p - 1;
-      range.end = { p, o: paraText(paragraphsFromDom(root)[p]).length };
-    }
+    } else if (!remove) range = withoutLastBreak(range);
     e.preventDefault();
     replace(range, lines);
   }
@@ -94,7 +97,7 @@
     e.preventDefault();
     if (!text) return;
     const range = selected();
-    if (range && !isCollapsed(range)) replace(range, text.split(/\r?\n/));
+    if (range && !isCollapsed(range)) replace(withoutLastBreak(range), text.split(/\r?\n/));
     else document.execCommand('insertText', false, text.replace(/\r\n/g, '\n'));
   }
 

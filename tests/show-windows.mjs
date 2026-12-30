@@ -761,6 +761,11 @@ const cases = {
       'Backspace and typing':async page => { await all(page); await page.keyboard.press('Backspace'); await page.keyboard.press('Backspace'); await page.keyboard.type('new'); },
       'Delete and typing':async page => { await all(page); await page.keyboard.press('Delete'); await page.keyboard.type('new'); },
       'composed text':async page => { await all(page); await page.keyboard.insertText('new'); },
+      'typing on the selected object':async page => {
+        await page.keyboard.press('Escape');
+        await page.locator('.fp-editing').waitFor({state:'detached'});
+        await page.keyboard.type('new');
+      },
       'typing after a selection with the mouse':async page => {
         const {x, y, width, height} = await page.locator('.fp-editing').boundingBox();
         await page.mouse.move(x + 1, y + 2);
