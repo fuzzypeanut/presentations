@@ -382,7 +382,7 @@ async function asset(target: string, ctx: Ctx): Promise<string | null> {
   reportHidden(mime, target, ctx.slideNo, ctx.issues);
   const dims = imageDims(bytes) ?? { w: 400, h: 300 };
   const id = uid('asset');
-  ctx.assets[id] = { id, mime, data: `data:${mime};base64,${bytesToBase64(bytes)}`, w: dims.w, h: dims.h, name: target.split('/').pop() };
+  ctx.assets[id] = { id, mime, data: `data:${mime};base64,${await bytesToBase64(bytes)}`, w: dims.w, h: dims.h, name: target.split('/').pop() };
   ctx.assetByPath.set(target, id);
   return id;
 }

@@ -310,6 +310,7 @@
         A.saveNow();
         e.preventDefault();
       }
+      if (A.progress.importing) e.preventDefault();
     };
     window.addEventListener('beforeunload', beforeUnload);
     const hidden = () => document.visibilityState === 'hidden' && ed.saveState === 'unsaved' && A.saveNow();
