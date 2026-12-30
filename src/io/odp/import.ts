@@ -62,7 +62,7 @@ class StyleSheet {
   addFonts(decls: Element | null) {
     for (const f of kids(decls, 'font-face')) this.fonts.set(attr(f, 'name') ?? '', (attr(f, 'font-family') ?? '').replace(/['"]/g, ''));
   }
-  resolve(family: string, name: string | null): Props {
+  resolve(family: string, name: string | null, defaults = this.defaults.get(family)): Props {
     const chain: Props[] = [];
     let cur = name;
     let guard = 0;
@@ -72,14 +72,27 @@ class StyleSheet {
       chain.unshift(s.props);
       cur = s.parent;
     }
-    return Object.assign({}, this.defaults.get(family) ?? {}, ...chain);
+    // A colour and "automatic" replace each other.
+    return chain.reduce<Props>((all, own) => {
+      const { color, 'use-window-font-color': automatic, ...rest } = all;
+      return { ...(own.color || own['use-window-font-color'] === 'true' ? rest : all), ...own };
+    }, { ...defaults });
   }
   list(name: string | null): ('bullet' | 'number')[] | undefined {
     return name ? this.styles.get(`list:${name}`)?.listKind : undefined;
   }
 }
 
+/** LibreOffice 26.8 shows text with the automatic colour white on a dark fill, or on a dark page without a fill. The limit and the exception of its default blue are measured. */
+function automaticColor(behind: string | null | undefined): string {
+  if (behind?.toLowerCase() === '#729fcf') return '#000000';
+  const rgb = /^#([\da-f]{2})([\da-f]{2})([\da-f]{2})$/i.exec(behind ?? '')?.slice(1).map((part) => (parseInt(part, 16) / 255) ** 2.2);
+  return rgb && 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2] < 0.35 ? '#ffffff' : '#000000';
+}
+
 interface Ctx {
+  /** The colour of the page. */
+  page?: string;
   zip: JSZip;
   ss: StyleSheet;
   issues: FidelityIssue[];
@@ -91,11 +104,12 @@ interface Ctx {
 
 function graphicProps(el: Element, ctx: Ctx): Props {
   const ps = el.getAttribute('presentation:style-name');
-  const base = ps ? ctx.ss.resolve('presentation', ps) : {};
-  return { ...base, ...ctx.ss.resolve('graphic', el.getAttribute('draw:style-name')) };
+  // The defaults come first. A title often has its size and colour only from the style of its master.
+  const base = ps ? ctx.ss.resolve('presentation', ps, ctx.ss.defaults.get('graphic')) : ctx.ss.defaults.get('graphic');
+  return ctx.ss.resolve('graphic', el.getAttribute('draw:style-name'), base);
 }
 
-function runStyle(p: Props, ctx: Ctx): RunStyle {
+function runStyle(p: Props, ctx: Ctx, automatic: string): RunStyle {
   const s: RunStyle = {};
   if (p['font-size'] && !p['font-size'].endsWith('%')) s.size = toPt(len(p['font-size']));
   if (p['font-weight'] === 'bold' || Number(p['font-weight']) >= 600) s.bold = true;
@@ -103,6 +117,7 @@ function runStyle(p: Props, ctx: Ctx): RunStyle {
   if (p['text-underline-style'] && p['text-underline-style'] !== 'none') s.underline = true;
   if (p['text-line-through-style'] && p['text-line-through-style'] !== 'none') s.strike = true;
   if (p.color) s.color = p.color;
+  else if (p['use-window-font-color'] === 'true') s.color = automatic;
   if (p['background-color'] && p['background-color'] !== 'transparent') s.highlight = p['background-color'];
   const fam = p['font-family'] ?? (p['font-name'] ? ctx.ss.fonts.get(p['font-name']) ?? p['font-name'] : undefined);
   if (fam) s.font = fam.replace(/['"]/g, '');
@@ -114,13 +129,13 @@ function runStyle(p: Props, ctx: Ctx): RunStyle {
   return s;
 }
 
-function parseText(container: Element, ctx: Ctx, defaults: RunStyle): Paragraph[] {
+function parseText(container: Element, ctx: Ctx, defaults: RunStyle, automatic: string, align?: string): Paragraph[] {
   const out: Paragraph[] = [];
   const para = (p: Element, list: 'bullet' | 'number' | null, level: number) => {
     const pp = ctx.ss.resolve('paragraph', p.getAttribute('text:style-name'));
-    const pTextProps = runStyle(pp, ctx);
+    const pTextProps = runStyle(ctx.ss.resolve('paragraph', p.getAttribute('text:style-name'), {}), ctx, automatic);
     const P: Paragraph = { runs: [] };
-    const al = pp['text-align'];
+    const al = ctx.ss.resolve('paragraph', p.getAttribute('text:style-name'), {})['text-align'] ?? align ?? pp['text-align'];
     if (al === 'center') P.align = 'center';
     else if (al === 'end' || al === 'right') P.align = 'right';
     else if (al === 'justify') P.align = 'justify';
@@ -141,7 +156,7 @@ function parseText(container: Element, ctx: Ctx, defaults: RunStyle): Paragraph[
       const e = n as Element;
       const ln = e.localName;
       if (ln === 'span') {
-        const st = { ...style, ...runStyle(ctx.ss.resolve('text', e.getAttribute('text:style-name')), ctx) };
+        const st = { ...style, ...runStyle(ctx.ss.resolve('text', e.getAttribute('text:style-name')), ctx, automatic) };
         Array.from(e.childNodes).forEach((c) => walk(c, st, link));
       } else if (ln === 'a') Array.from(e.childNodes).forEach((c) => walk(c, style, e.getAttribute('xlink:href') ?? undefined));
       else if (ln === 's') P.runs.push({ ...style, text: ' '.repeat(num(e.getAttribute('text:c'), 1)) });
@@ -168,21 +183,27 @@ function parseText(container: Element, ctx: Ctx, defaults: RunStyle): Paragraph[
   return out;
 }
 
-function textBody(el: Element, gp: Props, ctx: Ctx, textHost: Element): TextBody {
-  const defaults: RunStyle = { size: 18, color: '#000000', ...runStyle(gp, ctx) };
-  const paragraphs = parseText(textHost, ctx, defaults);
+function textBody(el: Element, gp: Props, ctx: Ctx, textHost: Element, fill: string | null = null): TextBody {
+  // LibreOffice keeps a colour that was set before the text only in draw:text-style-name.
+  const own = ctx.ss.resolve('paragraph', el.getAttribute('draw:text-style-name'), {});
+  const automatic = automaticColor(gp.opacity && parseFloat(gp.opacity) === 0 ? '#ffffff' : fill ?? ctx.page);
+  const defaults: RunStyle = { size: 18, color: automatic, ...runStyle(ctx.ss.defaults.get('paragraph') ?? {}, ctx, automatic), ...runStyle(gp, ctx, automatic), ...runStyle(own, ctx, automatic) };
+  const paragraphs = parseText(textHost, ctx, defaults, automatic, gp['text-align']);
   const va = gp['textarea-vertical-align'];
   return {
     paragraphs: paragraphs.length ? paragraphs : [{ runs: [{ text: '' }] }],
     vAlign: va === 'middle' ? 'middle' : va === 'bottom' ? 'bottom' : 'top',
     insets: [len(gp['padding-top'], 4.8), len(gp['padding-right'], 9.6), len(gp['padding-bottom'], 4.8), len(gp['padding-left'], 9.6)],
     autofit: gp['shrink-to-fit'] === 'true' || gp['fit-to-size'] === 'shrink-to-fit' ? 'shrink' : gp['auto-grow-height'] === 'true' ? 'resize' : 'none',
-    wrap: gp['wrap-option'] !== 'no-wrap',
+    // A LibreOffice text box breaks its lines unless it grows in width, whatever its style says.
+    wrap: gp['wrap-option'] !== 'no-wrap' || (textHost !== el && gp['auto-grow-width'] !== 'true'),
     defaults: { size: 18, color: '#000000', font: 'theme:body' },
   };
 }
 
 function fillOf(gp: Props, ctx: Ctx): string | null {
+  // The opacity in a file is that of the fill. An invisible fill does not hide the text and the outline.
+  if (gp.opacity && parseFloat(gp.opacity) === 0) return null;
   if (gp.fill === 'solid') return gp['fill-color'] ?? '#729fcf';
   if (gp.fill === 'gradient') {
     ctx.issues.push({ severity: 'warning', feature: 'Gradient fill', detail: 'Gradient replaced by a solid colour.', slide: ctx.slideNo });
@@ -303,6 +324,21 @@ async function parseChartObject(href: string, ctx: Ctx): Promise<Partial<ChartEl
   return { chartType, categories, series, title, legend: descendants(x, 'legend').length > 0, dataLabels: false, textColor: '#333333', fontSize: 12 };
 }
 
+/** LibreOffice names the style of cells without their own formatting on the row: one of a table design, or else one of shapes. */
+function rowStyle(row: Element, ctx: Ctx): Props {
+  const name = row.getAttribute('table:default-cell-style-name');
+  const design = ctx.ss.resolve('table-cell', name, {});
+  return Object.keys(design).length ? design : ctx.ss.resolve('graphic', name, {});
+}
+
+/** A box of a master that shows only the date, the header, the footer or the number of the slide. */
+function isField(box: Element, cls: string | null): boolean {
+  const kinds = ['date-time', 'header', 'footer', 'page-number'];
+  if (cls && kinds.includes(cls)) return true;
+  const fields = kinds.flatMap((kind) => descendants(box, kind)).map(textOf).join('');
+  return fields !== '' && fields.replace(/\s/g, '').length === textOf(box).replace(/\s/g, '').length;
+}
+
 async function parseShapes(container: Element, ctx: Ctx, groupId: string | null, out: SlideElement[], conns: { el: SlideElement; st?: [string, number]; en?: [string, number] }[]) {
   for (const el of kids(container)) {
     const ln = el.localName;
@@ -323,6 +359,8 @@ async function parseShapes(container: Element, ctx: Ctx, groupId: string | null,
       const tbl = kid(el, 'table');
       const obj = kid(el, 'object');
       const cls = el.getAttribute('presentation:class');
+      // The date, the footer and the number of a master are fields, not text for every slide.
+      if (ctx.slideNo === undefined && tb && isField(tb, cls)) continue;
       if (cls === 'notes' || cls === 'page' || cls === 'header' || cls === 'footer' || cls === 'date-time' || cls === 'page-number') {
         if (!tb || !textOf(tb).trim()) continue;
       }
@@ -338,10 +376,10 @@ async function parseShapes(container: Element, ctx: Ctx, groupId: string | null,
       if (tb) {
         const fill = fillOf(gp, ctx);
         const e: ShapeElement = {
-          ...common(g), type: 'shape', shape: 'rect', textBox: true, fill, stroke: strokeOf(gp), text: textBody(el, gp, ctx, tb),
+          ...common(g), type: 'shape', shape: 'rect', textBox: true, fill, stroke: strokeOf(gp), text: textBody(el, gp, ctx, tb, fill),
           ...(phKind(cls) ? { placeholder: phKind(cls) } : {}),
         };
-        if (gp.opacity) e.opacity = parseFloat(gp.opacity) / 100;
+        if (parseFloat(gp.opacity)) e.opacity = parseFloat(gp.opacity) / 100;
         out.push(e);
       } else if (img && !tbl) {
         const assetId = await picture(img.getAttribute('xlink:href') ?? '', ctx);
@@ -365,9 +403,9 @@ async function parseShapes(container: Element, ctx: Ctx, groupId: string | null,
         const rows = descendants(tbl, 'table-row').map((r) => ({
           h: len(ctx.ss.resolve('table-row', r.getAttribute('table:style-name'))['row-height'] ?? ctx.ss.resolve('table-row', r.getAttribute('table:style-name'))['min-row-height'], 30),
           cells: kids(r).filter((c) => c.localName === 'table-cell' || c.localName === 'covered-table-cell').map((c) => {
-            const cp = ctx.ss.resolve('table-cell', c.getAttribute('table:style-name'));
-            const body = textBody(c, cp, ctx, c);
-            return { text: body, fill: cp['fill-color'] && cp.fill !== 'none' ? cp['fill-color'] : cp['background-color'] && cp['background-color'] !== 'transparent' ? cp['background-color'] : null };
+            const cp = ctx.ss.resolve('table-cell', c.getAttribute('table:style-name'), { ...ctx.ss.defaults.get('table-cell'), ...rowStyle(r, ctx) });
+            const fill = cp['fill-color'] && cp.fill !== 'none' ? cp['fill-color'] : cp['background-color'] && cp['background-color'] !== 'transparent' ? cp['background-color'] : null;
+            return { text: textBody(c, cp, ctx, c, fill), fill };
           }),
         }));
         const nc = Math.max(colW.length, ...rows.map((r) => r.cells.length));
@@ -399,13 +437,14 @@ async function parseShapes(container: Element, ctx: Ctx, groupId: string | null,
       } else if (ln !== 'rect' && ln !== 'ellipse' && ln !== 'circle') {
         ctx.issues.push({ severity: 'warning', feature: 'Freeform', detail: `${ln} imported as a rectangle.`, slide: ctx.slideNo });
       }
-      const body = textBody(el, gp, ctx, el);
+      const fill = fillOf(gp, ctx);
+      const body = textBody(el, gp, ctx, el, fill);
       if (!gp['textarea-vertical-align']) body.vAlign = 'middle';
       if (!body.paragraphs.some((p) => p.align)) body.paragraphs = body.paragraphs.map((p) => ({ ...p, align: 'center' }));
-      const e: ShapeElement = { ...common(g), type: 'shape', shape, fill: fillOf(gp, ctx), stroke: strokeOf(gp), text: body };
+      const e: ShapeElement = { ...common(g), type: 'shape', shape, fill, stroke: strokeOf(gp), text: body };
       if ((g as any).flipH) e.flipH = true;
       if ((g as any).flipV) e.flipV = true;
-      if (gp.opacity) e.opacity = parseFloat(gp.opacity) / 100;
+      if (parseFloat(gp.opacity)) e.opacity = parseFloat(gp.opacity) / 100;
       out.push(e);
     } else if (ln === 'line' || ln === 'connector') {
       const gp = graphicProps(el, ctx);
@@ -510,9 +549,11 @@ export async function importOdp(data: ArrayBuffer | Uint8Array, name = 'presenta
   const layoutByName = new Map<string, Layout>();
   for (const mp of masterPages) {
     const bgProps = ss.resolve('drawing-page', mp.getAttribute('draw:style-name'));
+    const background = await pageBackground(bgProps, ctx, fillImages);
+    ctx.page = background?.color;
     const layout: Layout = {
       id: uid('layout'), name: mp.getAttribute('style:display-name') ?? mp.getAttribute('style:name') ?? 'Layout', masterId: master.id,
-      background: await pageBackground(bgProps, ctx, fillImages), elements: (await shapesOf(mp, ctx)).filter((e) => !e.placeholder),
+      background, elements: (await shapesOf(mp, ctx)).filter((e) => !e.placeholder),
     };
     layouts.push(layout);
     layoutByName.set(mp.getAttribute('style:name') ?? '', layout);
@@ -527,6 +568,9 @@ export async function importOdp(data: ArrayBuffer | Uint8Array, name = 'presenta
     const p = pages[i];
     ctx.slideNo = i + 1;
     const pp = ss.resolve('drawing-page', p.getAttribute('draw:style-name'));
+    const layout = layoutByName.get(p.getAttribute('draw:master-page-name') ?? '') ?? layouts[0];
+    const background = await pageBackground(pp, ctx, fillImages);
+    ctx.page = (background ?? layout.background)?.color;
     const elements = await shapesOf(p, ctx);
     const notesEl = kid(p, 'notes');
     let notes = '';
@@ -537,8 +581,8 @@ export async function importOdp(data: ArrayBuffer | Uint8Array, name = 'presenta
     const timing = kids(p).find((node) => node.namespaceURI === 'urn:oasis:names:tc:opendocument:xmlns:animation:1.0');
     if (timing) issues.push({ severity: 'loss', feature: 'Animations', detail: 'ODP object animations were omitted.', slide: i + 1 });
     slides.push({
-      id: uid('slide'), layoutId: (layoutByName.get(p.getAttribute('draw:master-page-name') ?? '') ?? layouts[0]).id,
-      elements, background: await pageBackground(pp, ctx, fillImages), notes: notes.trim(), hidden: pp.visibility === 'hidden',
+      id: uid('slide'), layoutId: layout.id,
+      elements, background, notes: notes.trim(), hidden: pp.visibility === 'hidden',
       transition: transitionOf(pp, ctx), animations: [],
     });
   }
