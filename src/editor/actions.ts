@@ -350,6 +350,10 @@ export function paste(json?: string | null) {
   return true;
 }
 
+/** The service stores a slide of at most 3 MiB. Some room is left for later changes. */
+const MAX_SLIDE_BYTES = 3 * 1024 * 1024 - 64 * 1024;
+const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
+
 export function pastePlainText(text: string) {
   const c = center();
   const el = createTextBox(c.x - 200, c.y - 30, 400, 60, text);
@@ -363,6 +367,10 @@ export function pasteTables(html: string, hasText: boolean): boolean {
   if (!found) return false;
   if (found.kind === 'too-large') {
     ed.toast(`A table on a slide can have at most ${MAX_ROWS} rows and ${MAX_COLUMNS} columns.${hasText ? ' It is pasted as text.' : ''}`, 'error');
+    return !hasText;
+  }
+  if (bytes(ed.slide) + bytes(found.tables) > MAX_SLIDE_BYTES) {
+    ed.toast(`This table is too large for one slide.${hasText ? ' It is pasted as text.' : ''}`, 'error');
     return !hasText;
   }
   const { w: slideW, h: slideH } = ed.doc.size;

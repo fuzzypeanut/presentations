@@ -125,8 +125,10 @@ test.describe('pasted tables', () => {
     await paste(app, '<table>' + row(2).repeat(201) + '</table>', 'many rows');
     await paste(app, '<table>' + row(51) + '</table>', 'many columns');
     await paste(app, '<table><tr><td colspan="1000000">v</td></tr><tr><td>w</td></tr></table>', 'wide');
+    await paste(app, '<table>' + ('<tr>' + `<td>${'v'.repeat(400)}</td>`.repeat(50) + '</tr>').repeat(180) + '</table>', 'much text');
     expect((await elements(app)).map((e) => [e.type, e.text])).toEqual([
-      ['shape', 'Before\na\tb'], ['shape', 'one cell'], ['shape', 'outer inner x'], ['shape', 'many rows'], ['shape', 'many columns'], ['shape', 'wide']]);
+      ['shape', 'Before\na\tb'], ['shape', 'one cell'], ['shape', 'outer inner x'], ['shape', 'many rows'], ['shape', 'many columns'], ['shape', 'wide'], ['shape', 'much text']]);
+    await expect(app.getByText('This table is too large for one slide. It is pasted as text.')).toBeVisible();
     await expect(app.getByText('at most 200 rows and 50 columns. It is pasted as text.').first()).toBeVisible();
   });
 
