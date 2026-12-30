@@ -134,7 +134,7 @@
     const v = name.trim();
     if (!v) return;
     if (d?.data?.layoutId) ed.exec('Rename layout', C.renameLayout(d.data.layoutId, v));
-    else ed.exec('Rename presentation', C.renamePresentation(v));
+    else A.renamePresentation(v);
     close();
   }
 

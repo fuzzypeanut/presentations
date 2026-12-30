@@ -355,6 +355,31 @@ test.describe('object editing', () => {
     expect(await ed(app, (e) => [e.doc.title, e.elements.length])).toEqual([before, 0]);
   });
 
+  test('a name that is too long is shortened, and the member is told', async ({ app }) => {
+    await openApp(app);
+    const title = app.getByLabel('Presentation title');
+    await title.fill('a\tb' + 'c'.repeat(200));
+    await title.press('Enter');
+    await expect(title).toHaveValue('a b' + 'c'.repeat(157));
+    await expect(app.getByTestId('toast')).toHaveText('The name was shortened to 160 characters.');
+  });
+
+  test('a height for level lines leaves them where they are', async ({ app }) => {
+    await blankSlide(app);
+    await app.evaluate(() => (globalThis as any).__fpActions.insertLine(false));
+    await ed(app, (e) => e.exec('test', (d: any) => {
+      const s = d.slides.find((x: any) => x.id === e.currentSlideId);
+      const [line] = s.elements;
+      s.elements = [{ ...line, id: 'one', x: 100, y: 200, w: 300, h: 0 }, { ...line, id: 'two', x: 150, y: 200, w: 300, h: 0 }];
+    }));
+    await menu(app, 'edit', 'Select all');
+    await app.getByTestId('toggle-panel').click();
+    await app.getByTestId('tab-format').click();
+    await app.getByTestId('prop-h').fill('50');
+    await app.getByTestId('prop-h').press('Enter');
+    expect(await ed(app, (e) => e.elements.map((x: any) => [x.x, x.y, x.w, x.h]))).toEqual([[100, 200, 300, 0], [150, 200, 300, 0]]);
+  });
+
   test('Page setup from the keyboard alone', async ({ app }) => {
     await openApp(app);
     await app.getByTestId('menu-file').focus();

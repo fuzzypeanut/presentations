@@ -58,6 +58,7 @@ for role in viewer commenter; do
         WHERE title='Shared' ON CONFLICT (organization, deck_id, recipient) DO UPDATE SET role=excluded.role" | database >/dev/null
     script=content fixture readers "$role"
 done
+script=content fixture every_slide
 # Locks the table until $1 requests wait for it, and for $2 more seconds. It returns when the lock is there.
 hold() {
     database <<SQL &

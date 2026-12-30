@@ -14,6 +14,7 @@ There are 34 tests in four files.
 - **`tests/interop.test.ts`**
   - PPTX package integrity: relationships, content types and id lists.
   - PPTX and ODP round trips of five sample decks: business, charts and tables, images, complex arrangements, and masters.
+- **`tests/save-limits.test.ts`**: names, characters and amounts that the service would refuse are cleaned, divided or refused with a message, so that they never stop later saves.
 - **`tests/snapping.test.ts`**: smart guides, user guides, thresholds and grid.
 - **`tests/show.test.ts`**: grouping build steps, which objects are visible after each step, and slideshow navigation (automatic step, hidden slides, end, going back).
 

@@ -429,8 +429,8 @@
     const b = o.box;
     const x0 = hx < 0 ? b.x + b.w : b.x;
     const y0 = hy < 0 ? b.y + b.h : b.y;
-    let sx = hx ? Math.max(0.05, ((p.x - x0) * hx) / b.w) : 1;
-    let sy = hy ? Math.max(0.05, ((p.y - y0) * hy) / b.h) : 1;
+    let sx = hx && b.w ? Math.max(0.05, ((p.x - x0) * hx) / b.w) : 1;
+    let sy = hy && b.h ? Math.max(0.05, ((p.y - y0) * hy) / b.h) : 1;
     if (e.shiftKey && hx && hy) sx = sy = Math.max(sx, sy);
     const geoms: Record<string, any> = {};
     for (const [id, el] of o.orig) {
