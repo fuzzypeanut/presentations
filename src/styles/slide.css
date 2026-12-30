@@ -124,9 +124,7 @@
 .fp-prompt::before {
   content: attr(data-prompt);
   color: #9aa0a6;
-  position: absolute;
   pointer-events: none;
-  white-space: pre;
 }
 .fp-ph-outline {
   position: absolute;
