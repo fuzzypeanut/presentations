@@ -26,7 +26,8 @@ struct Mutation<'a> {
     request_id: Uuid,
     title: Option<String>,
     slide_count: Option<i32>,
-    #[serde(borrow, default, deserialize_with = "json::at_most::<_, _, 128>")]
+    /// Every slide, so that a change of all of them is seen as a whole, and `meta`.
+    #[serde(borrow, default, deserialize_with = "json::at_most::<_, _, 1001>")]
     parts: Vec<Part<'a>>,
     source: Option<Uuid>,
     #[serde(borrow)]

@@ -43,8 +43,8 @@
       g[one.id] = p;
     } else if (box) {
       // Multi-selection: X/Y move the whole selection; W/H scale it.
-      const sx = patch.w ? patch.w / box.w : 1;
-      const sy = patch.h ? patch.h / box.h : 1;
+      const sx = patch.w && box.w ? patch.w / box.w : 1;
+      const sy = patch.h && box.h ? patch.h / box.h : 1;
       const dx = patch.x !== undefined ? patch.x - box.x : 0;
       const dy = patch.y !== undefined ? patch.y - box.y : 0;
       for (const e of sel) {

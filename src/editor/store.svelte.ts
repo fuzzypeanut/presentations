@@ -6,9 +6,10 @@
 import { applyPatches, type Patch } from 'immer';
 import type { ContainerRef, Paragraph, Presentation, RunStyle, ShapeKind, Slide, SlideElement, TextBody } from '../model/types';
 import { createPresentation } from '../model/defaults';
+import { requireSize } from '../model/limits';
 import { History, execute } from '../model/history';
 import { containerElements, expandGroups, findElement, setGeometry, setText, setTextBodyProps, type Recipe } from '../model/commands';
-import { applyRunStyle, commonStyle, domToTextPos, fullRange, isCollapsed, orderRange, replaceText, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
+import { applyRunStyle, caretAtEnd, commonStyle, domToTextPos, fullRange, isCollapsed, orderRange, paraText, replaceText, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
 import type { EditingState } from '../render/types';
 import { computeFitScale, measureTextHeight } from './measure';
 import { trackCommand } from './perf';
@@ -178,6 +179,7 @@ class EditorState {
     let r;
     try {
       r = execute(this.doc, recipe);
+      requireSize(r.doc, this.doc);
     } catch (err) {
       console.error(err);
       this.toast(`Could not ${label.toLowerCase()}: ${(err as Error).message}`, 'error');
@@ -323,6 +325,7 @@ class EditorState {
     this.selection = [id];
     this.textRange = null;
     this.editing = { id, cell, selectAll };
+    this.bodyBefore = this.editingBody;
   }
 
   onTextReady = (root: HTMLElement) => {
@@ -330,15 +333,24 @@ class EditorState {
     this.updateTextRange();
   };
 
+  /** The text when its editing began. Without a change nothing is fitted or stored. */
+  private bodyBefore: TextBody | null = null;
+
   /** Called on every input event inside the contenteditable. */
   onTextInput = (paragraphs: Paragraph[]) => {
     const body = this.editingBody;
     const ed = this.editing;
     if (!body || !ed) return;
     const next: TextBody = { ...body, paragraphs };
-    this.exec('Edit text', setText(this.ref, ed.id, next, ed.cell ?? undefined), { coalesce: `text:${ed.id}:${ed.cell ?? ''}` });
+    if (!this.exec('Edit text', setText(this.ref, ed.id, next, ed.cell ?? undefined), { coalesce: `text:${ed.id}:${ed.cell ?? ''}` })
+      && JSON.stringify(paragraphs) !== JSON.stringify(body.paragraphs)) {
+      // The edit was refused, but the browser already shows it.
+      this.rerenderText(body, null);
+      return false;
+    }
     this.autoSize(ed.id, ed.cell ?? null, `text:${ed.id}:${ed.cell ?? ''}`);
     this.updateTextRange();
+    return true;
   };
 
   /** Puts text in place of all text that is being edited. */
@@ -346,8 +358,7 @@ class EditorState {
     const body = this.editingBody;
     if (!body || !this.textRoot) return;
     const { paragraphs, caret } = replaceText(body.paragraphs, fullRange(body), [text]);
-    this.onTextInput(paragraphs);
-    this.rerenderText({ ...body, paragraphs }, { start: caret, end: caret });
+    if (this.onTextInput(paragraphs)) this.rerenderText({ ...body, paragraphs }, { start: caret, end: caret });
   }
 
   /** Grow 'resize' text boxes and table rows to fit their text. */
@@ -366,8 +377,9 @@ class EditorState {
       for (const ri of rows) {
         const row = el.rows[ri];
         const need = Math.max(24, ...row.cells.map((c, ci) => Math.ceil(measureTextHeight(c.text, this.doc.theme, (el.colWidths[ci] / tw) * el.w))));
-        if (need > row.h + 0.5 || (need < row.h - 0.5 && row.h > 24)) {
-          heights[ri] = Math.max(need, 24);
+        // Never lower: the height may be set, by a member or in an imported file.
+        if (need > row.h + 0.5) {
+          heights[ri] = need;
           changed = true;
         }
       }
@@ -402,11 +414,12 @@ class EditorState {
   endEdit(refit = true) {
     const ed = this.editing;
     if (!ed) return;
+    const changed = this.editingBody !== this.bodyBefore;
     this.editing = null;
     this.textRoot = null;
     this.textRange = null;
     this.history.seal();
-    if (refit) {
+    if (refit && changed) {
       queueMicrotask(() => {
         this.refit(ed.id);
         this.autoSize(ed.id, ed.cell ?? null);
@@ -445,19 +458,12 @@ class EditorState {
     setTextHtml(root, textBodyToHtml(body, { theme: this.doc.theme }));
     const sel = window.getSelection();
     if (!sel) return;
-    const r = document.createRange();
     if (range) {
       const o = orderRange(range);
       const s = textPosToDom(root, o.start);
       const e = textPosToDom(root, o.end);
-      r.setStart(s.node, s.offset);
-      r.setEnd(e.node, e.offset);
-    } else {
-      r.selectNodeContents(root);
-      r.collapse(false);
-    }
-    sel.removeAllRanges();
-    sel.addRange(r);
+      sel.setBaseAndExtent(s.node, s.offset, e.node, e.offset);
+    } else caretAtEnd(root, sel);
     root.focus({ preventScroll: true });
     this.updateTextRange();
   }
@@ -472,7 +478,7 @@ class EditorState {
     if (range && isCollapsed(range)) {
       const w = wordRange(body, range.start);
       if (w) range = w;
-      else {
+      else if (paraText(body.paragraphs[range.start.p])) {
         const simple = Object.keys(patch).length === 1 && ['bold', 'italic', 'underline', 'strike'].includes(Object.keys(patch)[0]);
         if (simple) document.execCommand(Object.keys(patch)[0] === 'strike' ? 'strikeThrough' : Object.keys(patch)[0], false);
         return true;
@@ -480,9 +486,9 @@ class EditorState {
     }
     const caret = this.textRange;
     const next = applyRunStyle(body, range, patch);
-    this.exec('Format text', setText(this.ref, ed.id, next, ed.cell ?? undefined));
+    const stored = this.exec('Format text', setText(this.ref, ed.id, next, ed.cell ?? undefined));
     this.history.seal();
-    this.rerenderText(next, caret);
+    this.rerenderText(stored ? next : body, caret);
     this.autoSize(ed.id, ed.cell ?? null);
     return true;
   }

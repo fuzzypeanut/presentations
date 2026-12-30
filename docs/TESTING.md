@@ -14,6 +14,7 @@ There are 34 tests in four files.
 - **`tests/interop.test.ts`**
   - PPTX package integrity: relationships, content types and id lists.
   - PPTX and ODP round trips of five sample decks: business, charts and tables, images, complex arrangements, and masters.
+- **`tests/save-limits.test.ts`**: names, characters and amounts that the service would refuse are cleaned, divided or refused with a message, so that they never stop later saves.
 - **`tests/snapping.test.ts`**: smart guides, user guides, thresholds and grid.
 - **`tests/show.test.ts`**: grouping build steps, which objects are visible after each step, and slideshow navigation (automatic step, hidden slides, end, going back).
 
@@ -52,7 +53,7 @@ localhost, so the slideshow does not start in a standalone editor served over pl
   - Animation steps.
   - Presenter view: notes, next preview, and timer pause and reset.
   - Transition and animation previews.
-- **`tests/show-windows.mjs`**: the presenter and audience windows of the native build in one browser, with the workspace and the service simulated: staying in step, reloads, an unavailable service, lost access, a stored presentation that cannot be read, changes by members, and the messages between the windows. It also checks that an import shows its report in the new presentation, that pictures are shown and exported, that text has its formatting, and that text which replaces all text keeps it. Like `tests/settings-browser.mjs`, it runs in Chromium and Firefox with the content security policy that the platform's Gateway sends. The command is in `.github/workflows/ci.yml`.
+- **`tests/show-windows.mjs`**: the presenter and audience windows of the native build in one browser, with the workspace and the service simulated: staying in step, reloads, an unavailable service, lost access, a stored presentation that cannot be read, changes by members, and the messages between the windows. It also checks that an import shows its report in the new presentation, that pictures are shown and exported, that text has its formatting, and that text which replaces all text keeps it. A table of edits (typing, Enter, Shift+Enter, Backspace, Delete, paste and cut at each kind of place, with undo and redo) compares the stored text with what is expected, in objects and table cells. Speaker notes and the fields of an object are ordinary text fields of the browser and not part of it. Selecting an object or opening its text stores nothing. Like `tests/settings-browser.mjs`, it runs in Chromium and Firefox with the content security policy that the platform's Gateway sends. The command is in `.github/workflows/ci.yml`.
 - **`e2e/perf.spec.ts`**: performance with the 300-slide deck (see PERFORMANCE.md).
 - **`e2e/smoke.spec.ts`**: the editor loads; it stays usable at 768 px and 390 px widths with no horizontal overflow.
 

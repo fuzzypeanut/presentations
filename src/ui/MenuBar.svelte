@@ -2,7 +2,6 @@
   import { ed } from '../editor/store.svelte';
   import { menubar } from '../editor/menus';
   import * as A from '../editor/actions';
-  import * as C from '../model/commands';
   import MenuList from './MenuList.svelte';
   import Icon from './Icon.svelte';
 
@@ -25,8 +24,9 @@
   }
 
   function rename(e: Event) {
-    const v = (e.currentTarget as HTMLInputElement).value.trim() || 'Untitled presentation';
-    if (v !== ed.doc.title) ed.exec('Rename', C.renamePresentation(v));
+    const field = e.currentTarget as HTMLInputElement;
+    A.renamePresentation(field.value);
+    field.value = ed.doc.title;
   }
 
   const saveText = $derived(

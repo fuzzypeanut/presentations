@@ -5,6 +5,7 @@ import type { AlignMode, OrderOp } from '../model/commands';
 import type { Asset, ChartKind, Paragraph, Presentation, RunStyle, ShapeKind, Slide, SlideElement } from '../model/types';
 import { createChart, createImage, createLine, createPresentation, createShape, createTable, createTextBox, structuredCloneSafe } from '../model/defaults';
 import { elementBounds, unionRect } from '../model/geometry';
+import { bytes, MAX_SLIDE, MAX_TITLE, storedTitle } from '../model/limits';
 import { applyParagraphProps, orderRange } from '../model/text';
 import { measureTextHeights } from './measure';
 import { MAX_COLUMNS, MAX_ROWS, tablesFromHtml } from './pastedTable';
@@ -61,6 +62,12 @@ function addAndSelect(label: string, els: SlideElement[]) {
 }
 
 /* ------------------------------------------------------------- slides */
+
+export function renamePresentation(name: string) {
+  const title = storedTitle(name);
+  if (title !== ed.doc.title) ed.exec('Rename presentation', C.renamePresentation(title));
+  if ([...name.trim()].length > MAX_TITLE) ed.toast(`The name was shortened to ${MAX_TITLE} characters.`);
+}
 
 export function newSlide(layoutId?: string) {
   const current = ed.slide;
@@ -359,14 +366,10 @@ export function paste(json?: string | null) {
   return true;
 }
 
-/** The service stores a slide of at most 3 MiB. Some room is left for later changes. */
-const MAX_SLIDE_BYTES = 3 * 1024 * 1024 - 64 * 1024;
-const bytes = (value: unknown) => new TextEncoder().encode(JSON.stringify(value)).length;
-
 /** Whether the slide can be stored with this object, in the place of another one. */
 export function fitsSlide(slideId: string, added: SlideElement, removed?: SlideElement): boolean {
   const slide = ed.doc.slides.find((s) => s.id === slideId);
-  return !!slide && bytes(slide) + bytes(added) - (removed ? bytes(removed) : 0) <= MAX_SLIDE_BYTES;
+  return !!slide && bytes(slide) + bytes(added) - (removed ? bytes(removed) : 0) <= MAX_SLIDE;
 }
 
 export function pastePlainText(text: string) {
@@ -384,7 +387,7 @@ export function pasteTables(html: string, hasText: boolean): boolean {
     ed.toast(`A table on a slide can have at most ${MAX_ROWS} rows and ${MAX_COLUMNS} columns.${hasText ? ' It is pasted as text.' : ''}`, 'error');
     return !hasText;
   }
-  if (bytes(ed.slide) + bytes(found.tables) > MAX_SLIDE_BYTES) {
+  if (bytes(ed.slide) + bytes(found.tables) > MAX_SLIDE) {
     ed.toast(`This table is too large for one slide.${hasText ? ' It is pasted as text.' : ''}`, 'error');
     return !hasText;
   }

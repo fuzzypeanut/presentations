@@ -62,6 +62,7 @@ script=content fixture inserted
 [[ $(database <<<"SELECT string_agg(action||deck_mutation.revision,' ' ORDER BY deck_mutation.revision,action) FROM deck_mutation JOIN deck ON (deck.organization,id)=(deck_mutation.organization,deck_id) WHERE title='Inserted'") == \
     "create1 insert_content2 save2 save3 insert_content4 save4 insert_content5 save5 save6 insert_content7 save7 insert_content8 save8 save9" ]]
 echo "PASS the audit records inserted and renewed content of other applications"
+script=content fixture every_slide
 # Locks the table until $1 requests wait for it, and for $2 more seconds. It returns when the lock is there.
 hold() {
     database <<SQL &

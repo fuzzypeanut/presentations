@@ -55,6 +55,28 @@ def prepare():
     print("PASS only parts that can be opened are saved")
 
 
+def every_slide():
+    """A change of all slides of the largest presentation arrives as a whole, or not at all."""
+    deck, names = str(uuid4()), [f"s{number}" for number in range(1000)]
+    def parts(text):
+        return [("meta", dict(meta(names, []), size=text))] + [("slide:" + name, dict(id=name, elements=[], notes=text)) for name in names]
+    request("decks", dict(operation="create", id=deck, requestId=str(uuid4()), title="All slides", slideCount=1000,
+                          parts=[dict(key=key, body=body) for key, body in parts("")]), method="POST")
+    for revision, text in enumerate(("small", "n" * 2500, "m" * 2500), 1):
+        started = time.monotonic()
+        save(deck, revision, *parts(text))
+        print(f"   1000 slides with {len(text)} characters each: {time.monotonic() - started:.1f}s", flush=True)
+    # Another part changed since, so each slide is compared with the revision that this member saw.
+    save(deck, 4, ("asset:other", dict(id="other", chunks=1)))
+    started = time.monotonic()
+    save(deck, 4, *parts("later")[1:])
+    print(f"   after a change by another member: {time.monotonic() - started:.1f}s", flush=True)
+    assert request(f"decks?id={deck}&part=slide:s999")["notes"] == "later"
+    request("decks", dict(operation="save", id=deck, requestId=str(uuid4()), parts=[dict(key=key, body=body) for key, body in parts("") + [("slide:more", None)]]),
+            method="POST", revision=6, expected=400)
+    print("PASS every slide can change in one save", flush=True)
+
+
 def readers(role):
     path = "decks?id=" + (root/"shared").read_text()
 
@@ -183,4 +205,4 @@ def audit():
 
 
 if __name__ == "__main__":
-    {"abandoned": abandoned, "audit": audit, "audited": audited, "groups": groups, "star": star, "stopped": stopped, "locked": locked, "inserted": inserted, "prepare": prepare, "readers": lambda: readers(sys.argv[2])}[sys.argv[1]]()
+    {"abandoned": abandoned, "audit": audit, "audited": audited, "groups": groups, "star": star, "stopped": stopped, "locked": locked, "inserted": inserted, "prepare": prepare, "every_slide": every_slide, "readers": lambda: readers(sys.argv[2])}[sys.argv[1]]()

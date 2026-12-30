@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import type { Paragraph, TextBody, Theme } from '../model/types';
-  import { domToTextPos, isCollapsed, orderRange, paragraphsFromDom, paraText, replaceText, setTextHtml, SOFT_BREAK, textBodyToHtml, textPosToDom, type TextRange } from '../model/text';
+  import { caretAtEnd, domToTextPos, isCollapsed, orderRange, paragraphsFromDom, paraText, plainText, replaceText, setTextHtml, sliceText, SOFT_BREAK, textBodyToHtml, textPosToDom, type TextRange } from '../model/text';
 
   let {
     body,
@@ -23,13 +23,8 @@
     setTextHtml(root, textBodyToHtml(body, { theme }));
     root.focus({ preventScroll: true });
     const sel = window.getSelection();
-    if (sel) {
-      const r = document.createRange();
-      r.selectNodeContents(root);
-      if (!selectAll) r.collapse(false);
-      sel.removeAllRanges();
-      sel.addRange(r);
-    }
+    if (sel && selectAll) sel.selectAllChildren(root);
+    else if (sel) caretAtEnd(root, sel);
     onready?.(root);
   });
 
@@ -65,6 +60,11 @@
     return { start: range.start, end: { p, o: paraText(paragraphsFromDom(root)[p]).length } };
   }
 
+  /**
+   * Each browser changes the paragraphs in its own way, and loses formatting or whole paragraphs. So the editor makes every
+   * change itself that touches more than the text inside one paragraph. The browser only types and deletes characters in a
+   * paragraph that has text before and after that.
+   */
   function handleBeforeInput(e: InputEvent) {
     if (e.isComposing || !e.cancelable) return;
     const remove = e.inputType.startsWith('delete');
@@ -72,14 +72,21 @@
     let range = selected();
     if (!lines || !range) return;
     if (isCollapsed(range)) {
-      // The browser handles a caret, unless the last character of a paragraph goes.
-      range = remove ? textRange(e.getTargetRanges()[0]) : null;
       const current = paragraphsFromDom(root);
-      // Firefox removes the paragraph itself when there is nothing else to remove.
-      if (remove && current.length === 1 && !paraText(current[0])) return e.preventDefault();
-      if (!range || isCollapsed(range)) return;
-      const { paragraphs, caret } = replaceText(current, range, lines);
-      if (paraText(paragraphs[caret.p])) return;
+      const { p, o } = range.start;
+      const length = paraText(current[p]).length;
+      if (remove) {
+        const back = !e.inputType.endsWith('Forward');
+        if (o === (back ? 0 : length)) {
+          const other = back ? p - 1 : p + 1;
+          if (!current[other]) return e.preventDefault();
+          range = orderRange({ start: range.start, end: { p: other, o: back ? paraText(current[other]).length : 0 } });
+        } else {
+          const target = textRange(e.getTargetRanges()[0]);
+          if (!target || target.start.p === target.end.p && target.end.o - target.start.o < length) return;
+          range = target;
+        }
+      } else if (e.inputType === 'insertText' && length && window.getSelection()?.anchorNode !== root) return;
     } else if (!remove) range = withoutLastBreak(range);
     e.preventDefault();
     replace(range, lines);
@@ -97,8 +104,18 @@
     e.preventDefault();
     if (!text) return;
     const range = selected();
-    if (range && !isCollapsed(range)) replace(withoutLastBreak(range), text.split(/\r?\n/));
-    else document.execCommand('insertText', false, text.replace(/\r\n/g, '\n'));
+    if (range) replace(withoutLastBreak(range), text.split(/\r\n?|\n/));
+  }
+
+  /** Browsers put an empty line between two paragraphs, which would come back as a paragraph. */
+  function handleCopy(e: ClipboardEvent) {
+    const range = selected();
+    if (!range || isCollapsed(range) || !e.clipboardData) return;
+    e.preventDefault();
+    const copied = { ...body, paragraphs: sliceText(paragraphsFromDom(root), range) };
+    e.clipboardData.setData('text/plain', plainText(copied));
+    e.clipboardData.setData('text/html', textBodyToHtml(copied, { theme }));
+    if (e.type === 'cut') replace(range, ['']);
   }
 
   function handleDrop(e: DragEvent) {
@@ -118,5 +135,7 @@
   oncompositionstart={handleCompositionStart}
   oninput={handleInput}
   onpaste={handlePaste}
+  oncopy={handleCopy}
+  oncut={handleCopy}
   ondrop={handleDrop}
 ></div>
