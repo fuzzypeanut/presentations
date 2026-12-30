@@ -106,7 +106,8 @@ test.describe('content of a later release', () => {
     await openFile(app, { ...content, presentation: { ...presentation, id: 'vector' } });
     await expect.poll(() => ed(app, (e) => e.doc.id)).toBe('vector');
     await app.evaluate(() => { const e = (globalThis as any).__fpEditor; e.select(['vector']); e.cropping = 'vector'; });
-    await expect(app.locator('.crop-ghost')).toHaveCSS('background-image', 'none');
+    await expect(app.locator('.crop-ghost img.fp-img-missing:not([src])')).toHaveCount(1);
+    await expect(app.getByTestId('slide-host').locator('[data-eid=vector] img.fp-img-missing:not([src])')).toHaveCount(1);
     await untouched();
   });
 

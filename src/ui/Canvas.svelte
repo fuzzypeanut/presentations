@@ -11,7 +11,8 @@
   import { createLine, createShape, createTextBox } from '../model/defaults';
   import type { ConnectorEnd, LineElement, SlideElement } from '../model/types';
   import { isUnknown } from '../model/unknown';
-  import { isEmbeddedRaster, uid } from '../model/util';
+  import { uid } from '../model/util';
+  import Picture from '../render/Picture.svelte';
   import SlideView from '../render/SlideView.svelte';
   import Ruler from './Ruler.svelte';
 
@@ -615,8 +616,7 @@
     if (!single || single.type !== 'image' || ed.cropping !== single.id) return null;
     const fw = single.w / (1 - single.crop.l - single.crop.r);
     const fh = single.h / (1 - single.crop.t - single.crop.b);
-    const src = ed.doc.assets[single.assetId]?.data;
-    return { x: single.x - single.crop.l * fw, y: single.y - single.crop.t * fh, w: fw, h: fh, src: isEmbeddedRaster(src) ? `url('${src}')` : 'none' };
+    return { x: single.x - single.crop.l * fw, y: single.y - single.crop.t * fh, w: fw, h: fh, src: ed.doc.assets[single.assetId]?.data };
   });
   const siteEl = $derived(sitesFor ? elements.find((x) => x.id === sitesFor) : null);
   const R = (v: number) => Math.round(v * 100) / 100;
@@ -687,7 +687,9 @@
         {/if}
 
         {#if cropFull}
-          <div class="crop-ghost" style="left:{cropFull.x * z}px;top:{cropFull.y * z}px;width:{cropFull.w * z}px;height:{cropFull.h * z}px;background-image:{cropFull.src}"></div>
+          <div class="crop-ghost" style="left:{cropFull.x * z}px;top:{cropFull.y * z}px;width:{cropFull.w * z}px;height:{cropFull.h * z}px">
+            {#if cropFull.src}<Picture src={cropFull.src} width={cropFull.w * z * devicePixelRatio} style="width:100%;height:100%" />{/if}
+          </div>
         {/if}
 
         {#if ed.editing && single}
@@ -914,7 +916,6 @@
   }
   .crop-ghost {
     position: absolute;
-    background-size: 100% 100%;
     opacity: 0.35;
     outline: 1px dashed #fff;
   }

@@ -304,7 +304,7 @@ export function handleKeydown(e: KeyboardEvent) {
     e.preventDefault();
     ed.beginEdit(one.id, null, true);
     tick().then(() => tick()).then(() => {
-      if (ed.textRoot) document.execCommand('insertText', false, key);
+      ed.replaceAllText(key);
     });
   }
 }

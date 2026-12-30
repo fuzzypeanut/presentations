@@ -8,7 +8,7 @@ import type { ContainerRef, Paragraph, Presentation, RunStyle, ShapeKind, Slide,
 import { createPresentation } from '../model/defaults';
 import { History, execute } from '../model/history';
 import { containerElements, expandGroups, findElement, setGeometry, setText, setTextBodyProps, type Recipe } from '../model/commands';
-import { applyRunStyle, commonStyle, domToTextPos, isCollapsed, orderRange, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
+import { applyRunStyle, commonStyle, domToTextPos, fullRange, isCollapsed, orderRange, replaceText, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
 import type { EditingState } from '../render/types';
 import { computeFitScale, measureTextHeight } from './measure';
 import { trackCommand } from './perf';
@@ -340,6 +340,15 @@ class EditorState {
     this.autoSize(ed.id, ed.cell ?? null, `text:${ed.id}:${ed.cell ?? ''}`);
     this.updateTextRange();
   };
+
+  /** Puts text in place of all text that is being edited. */
+  replaceAllText(text: string) {
+    const body = this.editingBody;
+    if (!body || !this.textRoot) return;
+    const { paragraphs, caret } = replaceText(body.paragraphs, fullRange(body), [text]);
+    this.onTextInput(paragraphs);
+    this.rerenderText({ ...body, paragraphs }, { start: caret, end: caret });
+  }
 
   /** Grow 'resize' text boxes and table rows to fit their text. */
   autoSize(id: string, cell: [number, number] | null, coalesce?: string) {

@@ -1,10 +1,9 @@
 <script lang="ts">
-  import { isEmbeddedRaster } from '../model/util';
-
   import type { Background, ContainerRef, Paragraph, Presentation, Slide, SlideElement } from '../model/types';
   import { isUnknown, UNKNOWN_TEXT, unknownBox } from '../model/unknown';
   import { resolveColor } from '../model/util';
   import ElementView from './ElementView.svelte';
+  import Picture from './Picture.svelte';
   import type { EditingState } from './types';
 
   let {
@@ -16,6 +15,7 @@
     prompts = false,
     hiddenIds = null,
     bleed = false,
+    density = window.devicePixelRatio,
     onready,
     oninput,
   }: {
@@ -30,6 +30,8 @@
     prompts?: boolean;
     hiddenIds?: Set<string> | null;
     bleed?: boolean;
+    /** Device pixels for one CSS pixel. */
+    density?: number;
     onready?: (root: HTMLElement) => void;
     oninput?: (p: Paragraph[]) => void;
   } = $props();
@@ -45,15 +47,8 @@
     return doc.masters.find((m) => m.id === layout?.masterId) ?? doc.masters[0];
   });
   const bg: Background = $derived((slide ? slide.background : null) ?? layout?.background ?? master.background);
-  const bgStyle = $derived.by(() => {
-    let s = `background-color:${resolveColor(bg.color, doc.theme, '#ffffff')};`;
-    const img = bg.image ? doc.assets[bg.image] : null;
-    if (img && isEmbeddedRaster(img.data)) {
-      const size = bg.fit === 'contain' ? 'contain' : bg.fit === 'stretch' ? '100% 100%' : 'cover';
-      s += `background-image:url("${img.data}");background-size:${size};background-position:center;background-repeat:no-repeat;`;
-    }
-    return s;
-  });
+  const bgImage = $derived(bg.image ? doc.assets[bg.image] : null);
+  const bgFit = $derived(bg.fit === 'contain' ? 'contain' : bg.fit === 'stretch' ? 'fill' : 'cover');
   /** Decorations from master/layout (placeholders never render behind slides). */
   const decor: SlideElement[] = $derived.by(() => {
     if (target?.kind === 'master') return [];
@@ -73,11 +68,14 @@
   <div
     class="fp-slide-inner"
     class:fp-bleed={bleed}
-    style="width:{doc.size.w}px;height:{doc.size.h}px;transform:scale({scale});{bgStyle}"
+    style="width:{doc.size.w}px;height:{doc.size.h}px;transform:scale({scale});background-color:{resolveColor(bg.color, doc.theme, '#ffffff')}"
   >
+    {#if bgImage}
+      <Picture src={bgImage.data} width={Math.max(doc.size.w, doc.size.h * (bgImage.w / bgImage.h || 1)) * scale * density} style="left:0;top:0;width:100%;height:100%;object-fit:{bgFit}" />
+    {/if}
     {#each decor as el (el.id)}
       <div class="fp-decor" style="pointer-events:none">
-        <ElementView {el} theme={doc.theme} assets={doc.assets} />
+        <ElementView {el} theme={doc.theme} assets={doc.assets} density={scale * density} />
       </div>
     {/each}
     {#each elements as el (el.id)}
@@ -92,6 +90,7 @@
           {el}
           theme={doc.theme}
           assets={doc.assets}
+          density={scale * density}
           {editing}
           {prompts}
           hidden={hiddenIds?.has(el.id) ?? false}

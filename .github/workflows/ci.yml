@@ -39,14 +39,22 @@ jobs:
       - name: Verify migration, cross-browser preferences and offline behavior
         run: |
           docker build -t fp-settings-browser:ci -f "$RUNNER_TEMP/platform/components/shell/tests/Dockerfile" "$RUNNER_TEMP/platform/components/shell"
-          docker run --rm --network none --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
-            -v "$PWD/tests/settings-browser.mjs:/fixture-test/settings.mjs:ro" -v "$RUNNER_TEMP/web/dist:/dist:ro" \
-            --entrypoint node fp-settings-browser:ci settings.mjs
-      - name: Verify the presenter and audience windows
+          for browser in chromium firefox; do
+            docker run --rm --network none --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp -e FP_TEST_BROWSER="$browser" \
+              -v "$PWD/tests/settings-browser.mjs:/fixture-test/settings.mjs:ro" -v "$RUNNER_TEMP/web/dist:/dist:ro" \
+              -v "$RUNNER_TEMP/platform/components/gateway/src/browser.rs:/gateway/browser.rs:ro" \
+              --entrypoint node fp-settings-browser:ci settings.mjs
+          done
+      - name: Verify the presenter and audience windows, and pictures under the policy of the Shell
         run: |
-          docker run --rm --network none --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp \
-            -v "$PWD/tests/show-windows.mjs:/fixture-test/show.mjs:ro" -v "$RUNNER_TEMP/web/dist:/dist:ro" \
-            --entrypoint node fp-settings-browser:ci show.mjs
+          windows() {
+            docker run --rm --network none --shm-size 512m --user "$(id -u):$(id -g)" -e HOME=/tmp -e FP_TEST_BROWSER="$1" \
+              -v "$PWD/tests/show-windows.mjs:/fixture-test/show.mjs:ro" -v "$RUNNER_TEMP/web/dist:/dist:ro" \
+              -v "$RUNNER_TEMP/platform/components/gateway/src/browser.rs:/gateway/browser.rs:ro" \
+              --entrypoint node fp-settings-browser:ci show.mjs "${@:2}"
+          }
+          windows chromium
+          windows firefox
       - run: docker build --target test .
       - name: Run the standalone editor in Chromium
         run: bash tests/e2e.sh

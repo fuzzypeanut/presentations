@@ -5,24 +5,14 @@ import { exportPptx } from './pptx/export';
 import { importPptx } from './pptx/import';
 import { exportOdp } from './odp/export';
 import { importOdp } from './odp/import';
+import { pictureCanvas } from '../render/picture';
 
 const fname = (title: string, ext: string) => `${(title || 'presentation').replace(/[\\/:*?"<>|]+/g, '_').slice(0, 120)}.${ext}`;
 
 /** Converts SVG/WebP images to PNG for formats that need it (browser only). */
-async function toPng(dataUrl: string, w: number, h: number): Promise<string | null> {
+async function toPng(dataUrl: string): Promise<string | null> {
   if (typeof document === 'undefined') return null;
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => {
-      const c = document.createElement('canvas');
-      c.width = Math.max(1, Math.min(4096, img.naturalWidth || w));
-      c.height = Math.max(1, Math.min(4096, img.naturalHeight || h));
-      c.getContext('2d')!.drawImage(img, 0, 0, c.width, c.height);
-      resolve(c.toDataURL('image/png'));
-    };
-    img.onerror = () => resolve(null);
-    img.src = dataUrl;
-  });
+  return (await pictureCanvas(dataUrl, 4096))?.toDataURL('image/png') ?? null;
 }
 
 export const FORMATS: FormatHandler[] = [
