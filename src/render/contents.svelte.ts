@@ -23,6 +23,7 @@ export function configureContents(context?: ContentContext) {
   host = context && contentHost(context);
   sources = new ContentSources(host);
   asked = new Set();
+  left = new Set();
   round++;
   unsubscribe = sources.subscribe(() => { version++; });
   void sources.find();
@@ -50,7 +51,7 @@ export const contents = {
   /** Changes when everything that was read is dropped. */
   get round() { return round; },
   /** Nothing of another presentation, or of one that is closed to this member now, stays. */
-  clear() { asked = new Set(); round++; sources.clear(); version++; },
+  clear() { asked = new Set(); left = new Set(); round++; sources.clear(); version++; },
 };
 
 const pictures = new WeakMap<ContentPicture, Asset>();

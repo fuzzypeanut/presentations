@@ -55,7 +55,7 @@ export async function liveContentReady(what: 'print' | 'file'): Promise<boolean>
       if (data) {
         data.rest = rest.length;
         data.late ||= time > LONGEST_WAIT;
-      } else if (time > 500) {
+      } else if (time > 500 && !ed.dialog) {
         ed.dialog = { kind: 'contentWait', data: { what, all: liveContents(ed.doc).length, rest: rest.length, late: false, goOn: false } };
         shown = true;
       }

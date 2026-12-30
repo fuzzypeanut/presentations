@@ -50,6 +50,11 @@
       active = true;
       await tick();
       await waitForImages();
+      // Everything was read before. Something can have been dropped since, or come in from another member.
+      if (document.querySelector('.print-root [aria-busy=true]')) {
+        after();
+        return ed.toast('Nothing was printed, because content of another application is loading again. Try again.', 'error');
+      }
       window.print();
     };
     const after = () => {
