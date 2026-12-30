@@ -269,6 +269,13 @@ it('waits a limited time for live content, and the member can cancel or go on wi
     arrive(answer());
     await vi.advanceTimersByTimeAsync(200);
     expect(result.value).toBe(true);
+    // The member opens another dialog before this one is shown.
+    result = await begin(300);
+    ed.dialog = { kind: 'help' } as any;
+    await vi.advanceTimersByTimeAsync(200);
+    arrive(answer());
+    expect([result.value, ed.dialog!.kind]).toEqual([false, 'help']);
+    ed.dialog = null;
     // The member closes the dialog.
     result = await begin(1000);
     expect(ed.dialog).toMatchObject({ kind: 'contentWait', data: { what: 'print', all: 2, rest: 1, late: false } });

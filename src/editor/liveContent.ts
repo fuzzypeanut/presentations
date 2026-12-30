@@ -40,6 +40,7 @@ export async function liveContentReady(what: 'print' | 'file'): Promise<boolean>
   const started = Date.now();
   const mine = () => ed.dialog?.kind === 'contentWait';
   if (waiting && (!waiting.shown || mine())) return false;
+  const before = ed.dialog;
   const own: { shown: boolean } = { shown: false };
   waiting = own;
   try {
@@ -61,7 +62,7 @@ export async function liveContentReady(what: 'print' | 'file'): Promise<boolean>
         own.shown = true;
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
-      if (waiting !== own || ed.doc.id !== id || contents.round !== round || (own.shown && !mine())) return false;
+      if (waiting !== own || ed.doc.id !== id || contents.round !== round || (own.shown ? !mine() : ed.dialog && ed.dialog !== before)) return false;
     }
   } finally {
     if (waiting === own) {
