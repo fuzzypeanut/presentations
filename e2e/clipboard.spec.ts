@@ -130,14 +130,19 @@ test.describe('pasted tables', () => {
     await expect(app.getByText('at most 200 rows and 50 columns. It is pasted as text.').first()).toBeVisible();
   });
 
-  test('the largest table is pasted in a reasonable time', async ({ app }) => {
+  test('the cells of the largest table are measured together', async ({ app }) => {
     const row = '<tr>' + '<td style="font-weight:bold">value</td>'.repeat(50) + '</tr>';
-    const start = Date.now();
+    const client = await app.context().newCDPSession(app);
+    await client.send('Performance.enable');
+    const layouts = async () => (await client.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount')!.value;
+    const [before, start] = [await layouts(), Date.now()];
     await paste(app, '<table>' + row.repeat(200) + '</table>', 'x');
     const [table] = await elements(app);
-    console.log('200 x 50 cells: ' + (Date.now() - start) + ' ms');
+    const count = (await layouts()) - before;
+    console.log('200 x 50 cells: ' + (Date.now() - start) + ' ms, ' + count + ' layouts');
     expect([table.rows.length, table.rows[0].length]).toEqual([200, 50]);
-    expect(Date.now() - start).toBeLessThan(20_000);
+    // A layout for each cell took 22 s. The count does not depend on the load of the machine, as a time does.
+    expect(count).toBeLessThan(200);
   });
 
   test('a table that is higher than the slide starts at its top, and the member is told', async ({ app }) => {
