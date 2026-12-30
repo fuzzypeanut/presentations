@@ -972,6 +972,58 @@ const cases = {
     for (let line = 0; line < 6; line++) await page.keyboard.press('Enter');
     await eventually(() => { assert.equal(words().length, 7); assert.ok(heights()[0] > 130, 'row ' + heights()); assert.equal(heights()[1], 80); }, 'the higher row', limit);
   },
+  async 'S29 the toolbar follows the caret and the selection'() {
+    const service = await presentation();
+    const box = shape('text', '');
+    const paragraphs = [{runs:[{text:'First '}, {bold:true, text:'bold'}]}, {align:'right', runs:[{text:'Second'}]}, {list:'bullet', runs:[{text:'point'}]}];
+    service.set({'slide:one':{...service.value('slide:one'), elements:[{...box, h:120, text:{...box.text, paragraphs}}]}});
+    const context = await member(service);
+    const page = await context.newPage();
+    await page.goto(address(service.id));
+    const [bold, bullets] = ['bold', 'bullets'].map(id => page.getByTestId(id));
+    const shows = (button, on, what) => eventually(async () => assert.equal(await button.evaluate(node => node.classList.contains('on')), on), what);
+    const stored = expected => eventually(() => assert.deepEqual(service.value('slide:one').elements[0].text.paragraphs, expected), 'the text', limit);
+    const words = page.getByTestId('slide-host').locator('[data-eid=text] p');
+    // The toolbar of a selected object may move the slide between two clicks.
+    await words.last().locator('span').click();
+    await page.waitForTimeout(600);
+    await words.last().locator('span').dblclick();
+    await page.locator('.fp-editing').waitFor();
+    await shows(bullets, true, 'a point');
+    await page.keyboard.press('Control+Home');
+    await shows(bullets, false, 'the first line');
+    await bullets.click();
+    const listed = [{...paragraphs[0], list:'bullet'}, ...paragraphs.slice(1)];
+    await stored(listed);
+    await page.keyboard.press('Control+End');
+    await shows(bold, false, 'plain text');
+    await page.keyboard.press('Control+Home');
+    for (let step = 0; step < 6; step++) await page.keyboard.press('ArrowRight');
+    for (let step = 0; step < 4; step++) await page.keyboard.press('Shift+ArrowRight');
+    await shows(bold, true, 'the bold word');
+    await bold.click();
+    await stored([{list:'bullet', runs:[{text:'First bold'}]}, ...paragraphs.slice(1)]);
+    // The mouse as well.
+    await page.locator('.fp-editing p').nth(1).locator('span').click();
+    await shows(bullets, false, 'the second line');
+  },
+  async 'S30 the prompts of a new presentation are centered inside their boxes'() {
+    const service = new Service();
+    const context = await member(service);
+    const page = await context.newPage();
+    await page.goto(`${origin}/apps/example/${plugin}/`);
+    await page.getByRole('button', {name:/^(New|Blank) presentation$/}).first().click();
+    await eventually(() => assert.ok(service.id), 'the presentation', limit);
+    await page.goto(address(service.id));
+    const prompts = page.getByTestId('slide-host').locator('.fp-prompt');
+    await eventually(async () => assert.equal(await prompts.count(), 2), 'the prompts', limit);
+    const places = await prompts.evaluateAll(nodes => nodes.map(node => {
+      const text = node.getBoundingClientRect(), box = node.closest('[data-eid]').getBoundingClientRect();
+      return {wide:text.width > 50, inside:text.left >= box.left && text.right <= box.right && text.top >= box.top && text.bottom <= box.bottom,
+        centered:Math.abs(text.left + text.right - box.left - box.right) < 4};
+    }));
+    assert.deepEqual(places, Array(2).fill({wide:true, inside:true, centered:true}));
+  },
   async 'S27 a new text box and a caret take text and formatting'() {
     const service = await presentation();
     service.set({'slide:one':{...service.value('slide:one'), elements:[]}});

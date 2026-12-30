@@ -377,7 +377,10 @@ export function installShortcuts(): () => void {
   const cp = (e: ClipboardEvent) => handleCopy(e);
   const ct = (e: ClipboardEvent) => handleCopy(e, true);
   const ps = (e: ClipboardEvent) => void handlePaste(e);
+  // The toolbar shows, and its buttons change, the text at the present caret or selection.
+  const sc = () => ed.updateTextRange();
   window.addEventListener('keydown', kd);
+  document.addEventListener('selectionchange', sc);
   // Before the buttons' own handlers, some of which stop the event.
   document.addEventListener('mousedown', keepFocus, true);
   document.addEventListener('copy', cp);
@@ -385,6 +388,7 @@ export function installShortcuts(): () => void {
   document.addEventListener('paste', ps);
   return () => {
     window.removeEventListener('keydown', kd);
+    document.removeEventListener('selectionchange', sc);
     document.removeEventListener('mousedown', keepFocus, true);
     document.removeEventListener('copy', cp);
     document.removeEventListener('cut', ct);
