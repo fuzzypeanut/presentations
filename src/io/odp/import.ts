@@ -31,6 +31,16 @@ const toPt = (px: number) => Math.round(((px * 72) / 96) * 10) / 10;
 type Props = Record<string, string>;
 interface StyleRec { family: string; parent: string | null; props: Props; listKind?: ('bullet' | 'number')[] }
 
+/** The formatting of a style. Only attributes of OpenDocument count: LibreOffice adds its own with the same local names, such as loext:opacity for text. */
+function propsOf(style: Element): Props {
+  const props: Props = {};
+  for (const p of kids(style)) for (let i = 0; i < p.attributes.length; i++) {
+    const a = p.attributes[i];
+    if (a.namespaceURI?.startsWith('urn:oasis:names:tc:opendocument:xmlns:')) props[a.localName] = a.value;
+  }
+  return props;
+}
+
 class StyleSheet {
   styles = new Map<string, StyleRec>();
   defaults = new Map<string, Props>();
@@ -40,16 +50,9 @@ class StyleSheet {
     for (const s of kids(root)) {
       const name = attr(s, 'name');
       if (s.localName === 'style' && name) {
-        const props: Props = {};
-        for (const p of kids(s)) for (let i = 0; i < p.attributes.length; i++) {
-          const a = p.attributes[i];
-          props[a.localName ?? a.name] = a.value;
-        }
-        this.styles.set(`${attr(s, 'family')}:${name}`, { family: attr(s, 'family') ?? '', parent: attr(s, 'parent-style-name'), props });
+        this.styles.set(`${attr(s, 'family')}:${name}`, { family: attr(s, 'family') ?? '', parent: attr(s, 'parent-style-name'), props: propsOf(s) });
       } else if (s.localName === 'default-style') {
-        const props: Props = {};
-        for (const p of kids(s)) for (let i = 0; i < p.attributes.length; i++) props[p.attributes[i].localName] = p.attributes[i].value;
-        this.defaults.set(attr(s, 'family') ?? '', props);
+        this.defaults.set(attr(s, 'family') ?? '', propsOf(s));
       } else if (s.localName === 'list-style' && name) {
         const kinds = kids(s).map((l) => (l.localName === 'list-level-style-number' ? 'number' : 'bullet') as 'bullet' | 'number');
         this.styles.set(`list:${name}`, { family: 'list', parent: null, props: {}, listKind: kinds });

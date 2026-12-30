@@ -165,6 +165,28 @@ describe('ODP round trip', () => {
   }
 });
 
+it('takes the opacity of an ODP shape from the shape, not from the text style that LibreOffice writes', async () => {
+  const urn = 'urn:oasis:names:tc:opendocument:xmlns:';
+  const namespaces = `xmlns:office="${urn}office:1.0" xmlns:style="${urn}style:1.0" xmlns:draw="${urn}drawing:1.0" xmlns:svg="${urn}svg-compatible:1.0"
+    xmlns:fo="${urn}xsl-fo-compatible:1.0" xmlns:text="${urn}text:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"`;
+  const box = (style: string) => `<draw:frame ${style} svg:x="1cm" svg:y="1cm" svg:width="5cm" svg:height="1cm"><draw:text-box><text:p>${style}</text:p></draw:text-box></draw:frame>`;
+  const zip = new JSZip();
+  // The styles as LibreOffice 26.8 writes them: "0%" stands for the automatic colour of the text.
+  zip.file('styles.xml', `<office:document-styles ${namespaces}><office:styles>
+    <style:default-style style:family="graphic"><style:text-properties style:use-window-font-color="true" loext:opacity="0%"/></style:default-style>
+    <style:style style:name="standard" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#729fcf"/><style:text-properties
+      style:use-window-font-color="true" loext:opacity="0%" fo:font-size="18pt"/></style:style></office:styles></office:document-styles>`);
+  zip.file('content.xml', `<office:document-content ${namespaces}><office:automatic-styles>
+    <style:style style:name="gr1" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties loext:decorative="false"/></style:style>
+    <style:style style:name="gr2" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:opacity="50%"/><style:text-properties
+      fo:color="#00aa00" loext:opacity="100%"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="One">
+    ${box('')}${box('draw:style-name="gr1"')}${box('draw:style-name="gr2"')}<draw:custom-shape draw:style-name="gr1" svg:width="5cm" svg:height="1cm"><text:p>shape</text:p></draw:custom-shape>
+    <draw:custom-shape draw:style-name="gr2" svg:width="5cm" svg:height="1cm"><text:p>shape</text:p></draw:custom-shape>
+    </draw:page></office:presentation></office:body></office:document-content>`);
+  const { doc } = await importOdp(await zip.generateAsync({ type: 'uint8array' }));
+  expect(doc.slides[0].elements.map((element) => element.opacity)).toEqual([1, 1, 0.5, 1, 0.5]);
+});
+
 it('keeps PPTX layouts attached to their own masters', async () => {
   const doc = mastersDeck();
   const second = structuredClone(doc.masters[0]);
