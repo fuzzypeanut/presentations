@@ -21,7 +21,10 @@ async function paste(page: Page, html: string, text = '', picture = false) {
     if (html) data.setData('text/html', html);
     if (text) data.setData('text/plain', text);
     if (picture) data.items.add(new File([Uint8Array.from(atob(picture), (c) => c.charCodeAt(0))], 'cells.png', { type: 'image/png' }));
-    document.activeElement!.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    const event = new ClipboardEvent('paste', { bubbles: true, cancelable: true });
+    // Firefox gives an event that a script makes no data.
+    Object.defineProperty(event, 'clipboardData', { value: data });
+    document.activeElement!.dispatchEvent(event);
   }, { html, text, picture: picture ? PIXEL : '' });
 }
 
@@ -150,16 +153,17 @@ test.describe('pasted tables', () => {
       [['Milk', undefined, 'top', null], ['1.20', 'right', 'top', null]]]);
   });
 
-  test('the cells of the largest table are measured together', async ({ app }) => {
+  test('the cells of the largest table are measured together', async ({ app, browserName }) => {
     const row = '<tr>' + '<td style="font-weight:bold">value</td>'.repeat(50) + '</tr>';
-    const client = await app.context().newCDPSession(app);
-    await client.send('Performance.enable');
-    const layouts = async () => (await client.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount')!.value;
+    // Only Chromium counts its layouts.
+    const client = browserName === 'chromium' ? await app.context().newCDPSession(app) : null;
+    await client?.send('Performance.enable');
+    const layouts = async () => !client ? 0 : (await client.send('Performance.getMetrics')).metrics.find((m) => m.name === 'LayoutCount')!.value;
     const [before, start] = [await layouts(), Date.now()];
     await paste(app, '<table>' + row.repeat(200) + '</table>', 'x');
     const [table] = await elements(app);
     const count = (await layouts()) - before;
-    console.log('200 x 50 cells: ' + (Date.now() - start) + ' ms, ' + count + ' layouts');
+    console.log('200 x 50 cells: ' + (Date.now() - start) + ' ms' + (client ? ', ' + count + ' layouts' : ''));
     expect([table.rows.length, table.rows[0].length]).toEqual([200, 50]);
     // A layout for each cell took 22 s. The count does not depend on the load of the machine, as a time does.
     expect(count).toBeLessThan(200);

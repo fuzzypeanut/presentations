@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { Page } from '@playwright/test';
+import { inflateSync } from 'node:zlib';
 import JSZip from 'jszip';
 import { test, expect, openApp, ed, menu } from './fixtures';
 
@@ -148,6 +149,9 @@ test.describe('content of other applications', () => {
     await insert(app);
     await apply(app);
     await expect(app.getByRole('dialog')).toHaveCount(0);
+    await insert(app, 'picture');
+    await apply(app);
+    await expect(content(app)).toHaveCount(2);
     for (const format of ['pptx', 'odp', 'pdf']) {
       const event = app.waitForEvent('download');
       await menu(app, 'file', '#menu-download', '#download-' + format);
@@ -155,11 +159,22 @@ test.describe('content of other applications', () => {
       await (await event).saveAs(path);
       const report = app.locator('[role="dialog"]').getByRole('button', { name: 'Close' }).last();
       if (await report.isVisible().catch(() => false)) await report.click();
-      if (format === 'pdf') continue;
+      if (format === 'pdf') {
+        const bytes = readFileSync(path), pdf = bytes.toString('latin1');
+        expect(pdf).toMatch(/\/Subtype \/Image\s+\/Width 400\s+\/Height 200/);
+        let drawn = '';
+        for (let at = bytes.indexOf('stream\n'); at >= 0; at = bytes.indexOf('stream\n', at + 1)) {
+          try { drawn += inflateSync(bytes.subarray(at + 7)).toString('latin1'); } catch { /* The end of a stream, or a picture. */ }
+        }
+        expect(drawn).toContain('(Rent)');
+        expect(pdf + drawn).not.toContain('org.example');
+        continue;
+      }
       const zip = await JSZip.loadAsync(readFileSync(path));
       const text = (await Promise.all(Object.values(zip.files).filter((file) => file.name.endsWith('.xml')).map((file) => file.async('string')))).join('');
       expect(text).toContain('Rent');
       expect(text).not.toContain('org.example');
+      expect(Object.keys(zip.files).some((name) => /\.png$/.test(name))).toBe(true);
     }
     await app.evaluate(() => (globalThis as any).__fpActions.present('show', false));
     await expect(app.getByTestId('show-slide').getByRole('cell', { name: 'Rent' })).toBeVisible();
