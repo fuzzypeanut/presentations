@@ -12,6 +12,7 @@
   import { liveContents } from '../model/content';
   import type { ContentRequest } from '../editor/contents';
   import ContentForm from './ContentForm.svelte';
+  import ContentWait from './ContentWait.svelte';
   import Icon from './Icon.svelte';
 
   const d = $derived(ed.dialog);
@@ -34,6 +35,7 @@
     'image-url': 'Insert image by URL',
     theme: 'Theme',
     background: 'Background',
+    contentWait: 'Loading live content',
   };
 
   /* --------------------------------------------------------- page setup */
@@ -269,7 +271,7 @@
 {#if d}
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <div class="scrim" onpointerdown={(e) => e.target === e.currentTarget && close()} onkeydown={onkey}>
-    <div class="dialog" class:wide={d.kind === 'chartData' || d.kind === 'shortcuts' || d.kind === 'about' || d.kind === 'report'} role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby={request?.content ? 'dlg-who' : undefined} data-testid="dialog-{d.kind}" use:focusFirst>
+    <div class="dialog" class:wide={d.kind === 'chartData' || d.kind === 'shortcuts' || d.kind === 'about' || d.kind === 'report'} role="dialog" aria-modal="true" aria-labelledby="dlg-title" aria-describedby={request?.content ? 'dlg-who' : d.kind === 'contentWait' ? 'dlg-wait' : undefined} data-testid="dialog-{d.kind}" use:focusFirst>
       <header>
         <h2 id="dlg-title">{request ? contentTitle(request) : d.kind === 'report' ? d.data?.title ?? titles.report : d.kind === 'rename' && d.data?.layoutId ? 'Rename layout' : titles[d.kind]}</h2>
         <button class="icon-btn" aria-label="Close" onclick={close}><Icon name="close" /></button>
@@ -278,6 +280,8 @@
       <div class="content">
         {#if request}
           <ContentForm {request} who="dlg-who" onclose={close} />
+        {:else if d.kind === 'contentWait'}
+          <ContentWait wait={d.data} ongo={() => (d.data.goOn = true)} onclose={close} />
         {:else if d.kind === 'pageSetup'}
           <label class="field">
             <span>Slide size</span>
@@ -464,7 +468,7 @@
         {/if}
       </div>
 
-      {#if !request}<footer>
+      {#if !request && d.kind !== 'contentWait'}<footer>
         {#if d.kind === 'pageSetup'}
           <button class="btn" onclick={close}>Cancel</button>
           <button class="btn primary" data-testid="page-apply" onclick={applyPageSetup}>Apply</button>

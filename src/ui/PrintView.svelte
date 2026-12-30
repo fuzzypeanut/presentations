@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte';
   import { ed } from '../editor/store.svelte';
+  import { contents } from '../render/contents.svelte';
   import SlideView from '../render/SlideView.svelte';
 
   /** Rendered only while printing, so hundreds of slides cost nothing otherwise. */
@@ -37,7 +38,7 @@
   async function waitForImages() {
     const imgs = [...document.querySelectorAll<HTMLImageElement>('.print-root img')];
     await Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; }))));
-    while (document.querySelector('.print-root canvas:not([data-ready]), .print-root [aria-busy=true]')) await new Promise((r) => setTimeout(r, 50));
+    while (document.querySelector('.print-root canvas:not([data-ready])')) await new Promise((r) => setTimeout(r, 50));
     await document.fonts?.ready;
   }
 
@@ -51,7 +52,10 @@
       await waitForImages();
       window.print();
     };
-    const after = () => (active = false);
+    const after = () => {
+      active = false;
+      contents.leave();
+    };
     window.addEventListener('fp-print', go);
     window.addEventListener('afterprint', after);
     return () => {

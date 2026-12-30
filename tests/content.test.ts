@@ -4,7 +4,7 @@ import { render } from 'svelte/server';
 import type { Content } from '../../sdk-typescript/src/content';
 import * as A from '../src/editor/actions';
 import { contentItems, insertFrom, openSource, refreshContent, type ContentRequest } from '../src/editor/contents';
-import { plainPresentation } from '../src/editor/liveContent';
+import { liveContentReady, plainPresentation } from '../src/editor/liveContent';
 import { ed } from '../src/editor/store.svelte';
 import { exportOdp } from '../src/io/odp/export';
 import { exportPptx } from '../src/io/pptx/export';
@@ -225,7 +225,9 @@ it('draws texts of a provider as text, with header cells and a name', async () =
 it('gives files of other programs an ordinary table or picture without the source', async () => {
   open(fixed(), live(), { ...live('chart'), reference: 'c-1' });
   read.mockImplementation((async (_: string, reference: string) => (reference === 'c-1' ? chart : answer('Live value'))) as any);
-  const plain = await plainPresentation(ed.doc);
+  expect(await liveContentReady('file')).toBe(true);
+  expect(read).toHaveBeenCalledTimes(2);
+  const plain = plainPresentation(ed.doc);
   expect(plain.slides[0].elements.map((e) => [e.id, e.type])).toEqual([['fixed', 'table'], ['live', 'table'], ['chart', 'image']]);
   for (const [write, part] of [[exportPptx, 'ppt/slides/slide1.xml'], [exportOdp, 'content.xml']] as const) {
     const { data, issues } = await write(plain);
@@ -240,6 +242,65 @@ it('gives files of other programs an ordinary table or picture without the sourc
   // Also when an export does not go through the editor, no element gets lost.
   const direct = await exportPptx(ed.doc);
   expect(await (await JSZip.loadAsync(direct.data)).file('ppt/slides/slide1.xml')!.async('string')).toContain('Our costs');
+});
+
+it('waits a limited time for live content, and the member can cancel or go on without it', async () => {
+  vi.useFakeTimers();
+  try {
+    let arrive = (_: Content) => {};
+    const begin = async (time: number) => {
+      open(live(), { ...live('slow'), reference: 'slow' });
+      contents.clear();
+      read.mockImplementation((async (_: string, reference: string) => (reference === 'slow' ? new Promise<Content>((resolve) => { arrive = resolve; }) : answer())) as any);
+      const result = { value: undefined as boolean | undefined };
+      void liveContentReady('print').then((value) => { result.value = value; });
+      await vi.advanceTimersByTimeAsync(time);
+      return result;
+    };
+    // Short waits show nothing.
+    let result = await begin(300);
+    expect([result.value, ed.dialog]).toEqual([undefined, null]);
+    arrive(answer());
+    await vi.advanceTimersByTimeAsync(200);
+    expect(result.value).toBe(true);
+    // The member closes the dialog.
+    result = await begin(1000);
+    expect(ed.dialog).toMatchObject({ kind: 'contentWait', data: { what: 'print', all: 2, rest: 1, late: false } });
+    ed.dialog = null;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(result.value).toBe(false);
+    // It arrives while the dialog is open.
+    result = await begin(1000);
+    arrive(answer());
+    await vi.advanceTimersByTimeAsync(200);
+    expect([result.value, ed.dialog]).toEqual([true, null]);
+    // After the longest time nothing goes on by itself, also when everything has arrived.
+    result = await begin(21_000);
+    expect(ed.dialog!.data.late).toBe(true);
+    arrive(answer());
+    await vi.advanceTimersByTimeAsync(5000);
+    expect([result.value, ed.dialog!.data.rest]).toEqual([undefined, 0]);
+    ed.dialog = null;
+    await vi.advanceTimersByTimeAsync(200);
+    expect(result.value).toBe(false);
+    // Without the rest, the place says so until the print is done, also when the answer comes in between.
+    result = await begin(1000);
+    ed.dialog!.data.goOn = true;
+    await vi.advanceTimersByTimeAsync(200);
+    expect([result.value, ed.dialog]).toEqual([true, null]);
+    arrive(answer('Late'));
+    await vi.advanceTimersByTimeAsync(200);
+    expect(JSON.stringify(plainPresentation(ed.doc).slides[0])).toMatch(/It could not be loaded/);
+    contents.leave();
+    expect(JSON.stringify(plainPresentation(ed.doc).slides[0])).toContain('Late');
+    // Another presentation is open now.
+    result = await begin(1000);
+    open();
+    await vi.advanceTimersByTimeAsync(200);
+    expect(result.value).toBe(false);
+  } finally {
+    vi.useRealTimers();
+  }
 });
 
 it('finds a size at which a table can be read', () => {

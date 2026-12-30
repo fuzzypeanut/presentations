@@ -1,9 +1,8 @@
 /** What the other actions need to know about content of other applications (PRD 0101). */
 import { contentLimits } from '../../../sdk-typescript/src/content';
-import type { Reading } from '../../../sdk-typescript/src/content-sources';
 import { countContents, liveContents } from '../model/content';
 import { withoutContent } from '../model/plainContent';
-import type { ContentElement, Presentation, SlideElement } from '../model/types';
+import type { Presentation, SlideElement } from '../model/types';
 import { contents, liveContent } from '../render/contents.svelte';
 import { ed } from './store.svelte';
 
@@ -22,15 +21,55 @@ export function roomForContents(added: SlideElement[]): boolean {
 }
 
 /** A file or a print shows live content as this member sees it now, to everybody who gets it. */
-export const confirmLiveContent = () => !liveContents(ed.doc).length ||
+export const confirmLiveContent = () =>
   confirm('This presentation has live content of other applications. The result contains it as you see it now, and everybody who gets the result can read it. Continue?');
 
-/** The presentation for a file of another program. */
-export async function plainPresentation(doc: Presentation): Promise<Presentation> {
-  const readings = new Map<ContentElement, Reading>();
-  await Promise.all(liveContents(doc).map(async (e) => {
-    const reading = contents.reading(e);
-    readings.set(e, reading === 'LOADING' ? await contents.refresh(e) : reading);
-  }));
-  return withoutContent(doc, (e) => liveContent(e, readings.get(e)!));
+/** After this time the member is asked whether to go on without the rest. */
+const LONGEST_WAIT = 20_000;
+let busy = false;
+
+/**
+ * Waits before a print or a file until all live content is read. The member sees that, and can cancel or go on without the
+ * rest. The caller ends with contents.leave(). False when nothing may be made.
+ */
+export async function liveContentReady(what: 'print' | 'file'): Promise<boolean> {
+  if (busy) return false;
+  const loading = () => liveContents(ed.doc).filter((e) => contents.reading(e) === 'LOADING');
+  const { id } = ed.doc;
+  const { round } = contents;
+  const started = Date.now();
+  const mine = () => ed.dialog?.kind === 'contentWait';
+  let shown = false;
+  busy = true;
+  try {
+    for (;;) {
+      const rest = loading();
+      const data = shown ? ed.dialog!.data : undefined;
+      // Once it took too long, only the member decides. Nothing is printed after they have turned to something else.
+      if (!rest.length && !data?.late) return true;
+      if (data?.goOn) {
+        contents.leave(rest);
+        return true;
+      }
+      const time = Date.now() - started;
+      if (data) {
+        data.rest = rest.length;
+        data.late ||= time > LONGEST_WAIT;
+      } else if (time > 500) {
+        ed.dialog = { kind: 'contentWait', data: { what, all: liveContents(ed.doc).length, rest: rest.length, late: false, goOn: false } };
+        shown = true;
+      }
+      await new Promise((resolve) => setTimeout(resolve, 100));
+      if (ed.doc.id !== id || contents.round !== round || (shown && !mine())) return false;
+    }
+  } finally {
+    busy = false;
+    if (shown && mine()) ed.dialog = null;
+  }
 }
+
+/** The presentation for a file of another program, with the live content that is read by now. */
+export const plainPresentation = (doc: Presentation) => withoutContent(doc, (e) => {
+  const reading = contents.reading(e);
+  return liveContent(e, reading === 'LOADING' ? 'FAILED' : reading);
+});

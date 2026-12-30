@@ -11,6 +11,10 @@ let version = $state(0);
 let sources = new ContentSources();
 let host: ContentHost | undefined;
 let asked = new Set<string>();
+/** What a print or a file goes on without. */
+let left = $state.raw(new Set<string>());
+let round = 0;
+const key = (e: ContentElement) => e.provider + ' ' + e.reference;
 let unsubscribe = () => {};
 
 /** Without a context, as in the application that runs alone, no source is available. */
@@ -19,6 +23,7 @@ export function configureContents(context?: ContentContext) {
   host = context && contentHost(context);
   sources = new ContentSources(host);
   asked = new Set();
+  round++;
   unsubscribe = sources.subscribe(() => { version++; });
   void sources.find();
   version++;
@@ -33,16 +38,19 @@ export const contents = {
   /** What a live element shows. The first call reads it. */
   reading(e: ContentElement): Reading {
     void version;
-    const key = e.provider + ' ' + e.reference;
-    if (!asked.has(key) && asked.size >= MOST_READ) return 'FAILED';
-    asked.add(key);
+    if (left.has(key(e)) || (!asked.has(key(e)) && asked.size >= MOST_READ)) return 'FAILED';
+    asked.add(key(e));
     return sources.reading(e);
   },
   refresh: (e: ContentElement) => sources.refresh(e),
   /** Reads with this member's access, without a change of what is shown. */
   read: (place: { provider: string; reference: string }) => sources.read(place),
+  /** Shows these as not loaded until the next call, also when their answer arrives in the meantime. */
+  leave(elements: ContentElement[] = []) { left = new Set(elements.map(key)); },
+  /** Changes when everything that was read is dropped. */
+  get round() { return round; },
   /** Nothing of another presentation, or of one that is closed to this member now, stays. */
-  clear() { asked = new Set(); sources.clear(); version++; },
+  clear() { asked = new Set(); round++; sources.clear(); version++; },
 };
 
 const pictures = new WeakMap<ContentPicture, Asset>();

@@ -10,7 +10,8 @@ import { measureTextHeights } from './measure';
 import { MAX_COLUMNS, MAX_ROWS, tablesFromHtml } from './pastedTable';
 import { isEmbeddedRaster, uid } from '../model/util';
 import { isContent, liveContents } from '../model/content';
-import { confirmLiveContent, plainPresentation, roomForContents } from './liveContent';
+import { contents } from '../render/contents.svelte';
+import { confirmLiveContent, liveContentReady, plainPresentation, roomForContents } from './liveContent';
 import { adapters, blobToDataUrl } from '../adapters/local';
 import { deserialize, inspect, pruneAssets, serialize } from '../model/serialize';
 import { transient } from '../native/availability';
@@ -702,10 +703,11 @@ export async function exportAs(formatId: string) {
   if (!fmt?.export) return;
   ed.endEdit();
   const native = formatId === 'json';
-  if (!native && !confirmLiveContent()) return;
+  const live = !native && liveContents(ed.doc).length > 0;
+  if (live && !(confirmLiveContent() && (await liveContentReady('file')))) return;
   const { id } = ed.doc;
   try {
-    const { blob, filename, issues } = await fmt.export(native || !liveContents(ed.doc).length ? ed.doc : await plainPresentation(ed.doc));
+    const { blob, filename, issues } = await fmt.export(live ? plainPresentation(ed.doc) : ed.doc);
     download(blob, filename);
     if (issues.some((i) => i.severity !== 'info')) {
       waitingReports.set(id, { title: `Exported ${filename}`, issues });
@@ -714,6 +716,8 @@ export async function exportAs(formatId: string) {
   } catch (e) {
     console.error(e);
     ed.toast(`Export failed: ${(e as Error).message}`, 'error');
+  } finally {
+    if (live) contents.leave();
   }
 }
 
@@ -742,9 +746,9 @@ export async function restoreVersion(revId: string) {
   ed.toast('Version restored');
 }
 
-export function printDoc(notes = false) {
+export async function printDoc(notes = false) {
   ed.endEdit();
-  if (!confirmLiveContent()) return;
+  if (liveContents(ed.doc).length && !(confirmLiveContent() && (await liveContentReady('print')))) return;
   window.dispatchEvent(new CustomEvent('fp-print', { detail: { notes } }));
 }
 

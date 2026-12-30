@@ -113,7 +113,7 @@ Insert → From another application lists the applications that provide tables o
 
 The object has the type `content` (`src/model/content.ts`). One that breaks a rule is kept and shown as an unknown object. A file with such an object has version 2, which earlier releases refuse. The text of a table is as large as its place allows, at least 6 points. PPTX, ODP and PDF files get an ordinary table or picture without the reference. The library's previews read no live content.
 
-A member adds up to 50 such objects to a presentation. Undo, revisions, drafts and members who add at the same time can take it over that number, and nothing is removed. At most 60 different live sources are read at a time.
+A member adds up to 50 such objects to a presentation. Undo, revisions, drafts and members who add at the same time can take it over that number, and nothing is removed. At most 60 different live sources are read at a time. A print or an exported file waits for them. The member sees that, and can cancel or go on without the rest. After 20 seconds, only the member decides how it goes on. The place of missing content then says that it could not be loaded.
 
 The audit records a saved change that puts in, copies or renews such content as `insert_content` beside the change itself, also in a layout or master. Restoring a revision, duplicating a presentation and importing a file have only their own record (`restore`, `duplicate`, `import`), also when there is such content in them. A file opened in the editor is saved as a new presentation and does have both. The source records when it refuses content to a member, because only it knows, and a browser could leave it out.
 
