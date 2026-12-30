@@ -41,7 +41,7 @@ test.describe('pasted tables', () => {
   test('cells from Spreadsheets become a table with their formatting, in one step', async ({ app }) => {
     await paste(app, '<meta charset="utf-8"><table style="border-collapse:collapse"><colgroup><col width="100"><col width="200"></colgroup>' +
       '<tr><td colspan="2" style="font-weight:bold;color:#ffffff;background-color:#1a73e8;text-align:center">Budget</td></tr>' +
-      '<tr><td style="font-style:italic;text-decoration:underline line-through">Rent &amp; &lt;more&gt;<br>second line</td><td style="text-align:right;vertical-align:bottom">1,200.00</td></tr></table>',
+      '<tr><td style="font-style:italic;text-decoration:underline line-through;font-size:14pt">Rent &amp; &lt;more&gt;<br>second line</td><td style="text-align:right;vertical-align:bottom">1,200.00</td></tr></table>',
       'Budget\t\n"Rent & <more>\nsecond line"\t1,200.00');
     const [table, ...rest] = await elements(app);
     expect(rest).toEqual([]);
@@ -50,7 +50,7 @@ test.describe('pasted tables', () => {
     expect(table.w).toBeCloseTo(420, 0);
     expect(table.rows[0][0]).toEqual({ text: 'Budget', style: { bold: true, color: '#ffffff' }, align: 'center', vAlign: 'middle', fill: '#1a73e8' });
     expect(table.rows[0][1]).toMatchObject({ text: '', fill: '#1a73e8' });
-    expect(table.rows[1][0]).toMatchObject({ text: 'Rent & <more>\nsecond line', style: { italic: true, underline: true, strike: true }, fill: null });
+    expect(table.rows[1][0]).toMatchObject({ text: 'Rent & <more>\nsecond line', style: { italic: true, underline: true, strike: true, size: 14 }, fill: null });
     expect(table.rows[1][1]).toMatchObject({ text: '1,200.00', align: 'right', vAlign: 'bottom', style: {} });
     await expect(app.getByText('Merged cells were split into separate cells.')).toBeVisible();
     await expect(app.locator('[data-testid="slide-host"] [data-type="table"]')).toContainText('1,200.00');

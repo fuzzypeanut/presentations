@@ -17,7 +17,7 @@ export interface PastedTable {
   rows: TableCell[][];
   /** Merged cells were split: a table on a slide has none. */
   merged: boolean;
-  /** Whether the source names text sizes. If not, its widths belong to the smaller text of a sheet. */
+  /** Whether the source names the size of all its text. If not, its widths belong to the smaller text of a sheet. */
   sized: boolean;
 }
 
@@ -208,7 +208,7 @@ function readTable(table: HTMLTableElement, styles: Styles, keepSpaces: boolean)
   const grid: (TableCell | undefined)[][] = source.map(() => []);
   const cellWidths: (number | null)[] = [];
   let merged = false;
-  let sized = false;
+  let sized = true;
   for (const [r, row] of source.entries()) {
     const rowCss = styles.of(row);
     const rowFill = styles.color(rowCss.backgroundColor) ?? tableFill;
@@ -228,7 +228,7 @@ function readTable(table: HTMLTableElement, styles: Styles, keepSpaces: boolean)
       const fill = styles.color(css.backgroundColor) ?? rowFill;
       const text = paragraphs(td, runStyle(td, css, styles, rowStyle, true), align ? { align } : {}, styles, keepSpaces);
       for (const run of text.flatMap((p) => p.runs)) {
-        if (run.size) sized = true;
+        if (run.text.trim() && !run.size) sized = false;
         // Black on no fill is the paper of the source. A slide has its own text colour. On a fill, black stays black.
         if (!fill && !run.highlight && run.color === '#000000') delete run.color;
         else if (fill && !run.color) run.color = '#000000';
