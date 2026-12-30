@@ -1007,6 +1007,23 @@ const cases = {
     await page.locator('.fp-editing p').nth(1).locator('span').click();
     await shows(bullets, false, 'the second line');
   },
+  async 'S30 the prompts of a new presentation are centered inside their boxes'() {
+    const service = new Service();
+    const context = await member(service);
+    const page = await context.newPage();
+    await page.goto(`${origin}/apps/example/${plugin}/`);
+    await page.getByRole('button', {name:/^(New|Blank) presentation$/}).first().click();
+    await eventually(() => assert.ok(service.id), 'the presentation', limit);
+    await page.goto(address(service.id));
+    const prompts = page.getByTestId('slide-host').locator('.fp-prompt');
+    await eventually(async () => assert.equal(await prompts.count(), 2), 'the prompts', limit);
+    const places = await prompts.evaluateAll(nodes => nodes.map(node => {
+      const text = node.getBoundingClientRect(), box = node.closest('[data-eid]').getBoundingClientRect();
+      return {wide:text.width > 50, inside:text.left >= box.left && text.right <= box.right && text.top >= box.top && text.bottom <= box.bottom,
+        centered:Math.abs(text.left + text.right - box.left - box.right) < 4};
+    }));
+    assert.deepEqual(places, Array(2).fill({wide:true, inside:true, centered:true}));
+  },
   async 'S27 a new text box and a caret take text and formatting'() {
     const service = await presentation();
     service.set({'slide:one':{...service.value('slide:one'), elements:[]}});
