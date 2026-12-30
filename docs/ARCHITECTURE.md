@@ -102,3 +102,9 @@ There is deliberately no authentication, billing or backend code.
 The system clipboard carries objects and slides as
 `application/x-fp-slides` JSON, plus plain text. That allows copy and paste
 between tabs, and pasting images, text or image URLs from other programs.
+
+HTML from the clipboard is read only when it holds nothing but tables
+(`src/editor/pastedTable.ts`). Each becomes a table element of at most 200 rows
+and 50 columns. The markup is parsed in an inert template, and only text and a
+fixed list of formatting is taken: no links, pictures, scripts or addresses.
+Merged cells are split. Everything else, also a larger table, is pasted as text.

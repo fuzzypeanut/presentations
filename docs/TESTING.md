@@ -39,6 +39,7 @@ localhost, so the slideshow does not start in a standalone editor served over pl
   - Images: upload, aspect lock and crop handles.
   - Speaker notes.
   - Switching the app to dark mode leaves the slide pixels unchanged.
+- **`e2e/clipboard.spec.ts`**: tables pasted from Spreadsheets, Documents, Excel, LibreOffice and Word, hostile markup, and the limits. The markup is written in the test, not copied from those programs. The page has the content security policy of the workspace.
 - **`e2e/files.spec.ts`**
   - PPTX and ODP: export, validate the package, re-import, and check the objects are still editable.
   - PDF page count.

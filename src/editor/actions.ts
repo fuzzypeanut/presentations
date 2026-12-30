@@ -6,6 +6,8 @@ import type { Asset, ChartKind, Paragraph, Presentation, RunStyle, ShapeKind, Sl
 import { createChart, createImage, createLine, createPresentation, createShape, createTable, createTextBox, structuredCloneSafe } from '../model/defaults';
 import { elementBounds, unionRect } from '../model/geometry';
 import { applyParagraphProps, orderRange } from '../model/text';
+import { measureTextHeights } from './measure';
+import { MAX_COLUMNS, MAX_ROWS, tablesFromHtml } from './pastedTable';
 import { isEmbeddedRaster, uid } from '../model/util';
 import { adapters, blobToDataUrl } from '../adapters/local';
 import { deserialize, inspect, pruneAssets, serialize } from '../model/serialize';
@@ -353,6 +355,46 @@ export function pastePlainText(text: string) {
   const el = createTextBox(c.x - 200, c.y - 30, 400, 60, text);
   addAndSelect('Paste text', [el]);
   ed.autoSize(el.id, null);
+}
+
+/** Insert the tables of the clipboard as own tables. False when the caller has to paste the text or the picture instead. */
+export function pasteTables(html: string, hasText: boolean): boolean {
+  const found = tablesFromHtml(html);
+  if (!found) return false;
+  if (found.kind === 'too-large') {
+    ed.toast(`A table on a slide can have at most ${MAX_ROWS} rows and ${MAX_COLUMNS} columns.${hasText ? ' It is pasted as text.' : ''}`, 'error');
+    return !hasText;
+  }
+  const { w: slideW, h: slideH } = ed.doc.size;
+  const els = found.tables.map(({ widths, rows, sized }) => {
+    const columns = rows[0].length;
+    const sum = widths?.reduce((a, b) => a + b, 0) ?? 0;
+    // Without own sizes, the text is 14 pt here and 10 pt in a sheet, so the columns grow with it.
+    const wanted = widths ? sum * (sized ? 1 : 1.4) : Math.min(slideW - 120, columns * 140);
+    const w = Math.min(slideW * 0.9, Math.max(wanted, columns * 16));
+    const el = createTable(0, 0, 0, columns, w);
+    if (widths) el.colWidths = widths.map((width) => (width / sum) * w);
+    const heights = measureTextHeights(rows.flatMap((cells) => cells.map((c, i) => ({ body: c.text, width: el.colWidths[i] }))), ed.doc.theme);
+    el.rows = rows.map((cells, r) => ({ h: Math.max(24, ...heights.slice(r * columns, (r + 1) * columns).map(Math.ceil)), cells }));
+    el.h = el.rows.reduce((total, row) => total + row.h, 0);
+    el.x = (slideW - w) / 2;
+    return el;
+  });
+  const gap = 20;
+  const height = els.reduce((total, el) => total + el.h + gap, -gap);
+  let y = Math.max(gap, (slideH - height) / 2);
+  for (const el of els) {
+    el.y = y;
+    y += el.h + gap;
+  }
+  if (!ed.exec(els.length > 1 ? 'Paste tables' : 'Paste table', C.addElements(ed.ref, els))) return true;
+  ed.select(els.map((e) => e.id));
+  ed.tool = { kind: 'select' };
+  const notes = [];
+  if (found.tables.some((t) => t.merged)) notes.push('Merged cells were split into separate cells.');
+  if (height + 2 * gap > slideH) notes.push('The table is higher than the slide.');
+  if (notes.length) ed.toast(notes.join(' '));
+  return true;
 }
 
 /* ---------------------------------------------------------- elements */

@@ -17,16 +17,24 @@ function measurer(): HTMLDivElement {
 
 /** Height (px) the text content needs at the given box width, including insets. */
 export function measureTextHeight(body: TextBody, theme: Theme, boxWidth: number, scale = body.fitScale ?? 1): number {
+  return measureTextHeights([{ body, width: boxWidth }], theme, scale)[0];
+}
+
+/** The same for many texts with a single layout. */
+export function measureTextHeights(texts: { body: TextBody; width: number }[], theme: Theme, scale?: number): number[] {
   const h = measurer();
+  setTextHtml(h, texts.map(({ body, width }) => boxHtml(body, theme, width, scale ?? body.fitScale ?? 1)).join(''));
+  const heights = [...h.children].map((el) => el.getBoundingClientRect().height);
+  h.innerHTML = '';
+  return heights;
+}
+
+function boxHtml(body: TextBody, theme: Theme, boxWidth: number, scale: number): string {
   const [t, r, b, l] = body.insets;
   const d = body.defaults;
   const inner = textBodyToHtml({ ...body, fitScale: scale }, { theme });
   const style = `position:relative;inset:auto;width:${Number(boxWidth)}px;padding:${[t,r,b,l].map(n => Number(n) + 'px').join(' ')};font-family:${cssFontFamily(resolveFont(d.font, theme))};${runCss({ ...d, font: undefined }, theme, scale)}`;
-  setTextHtml(h, `<div class="fp-text${body.wrap ? '' : ' fp-nowrap'}" style="${escapeHtml(style)}"><div class="fp-text-content">${inner}</div></div>`);
-  const el = h.firstElementChild as HTMLElement;
-  const height = el.getBoundingClientRect().height;
-  h.innerHTML = '';
-  return height;
+  return `<div class="fp-text${body.wrap ? '' : ' fp-nowrap'}" style="${escapeHtml(style)}"><div class="fp-text-content">${inner}</div></div>`;
 }
 
 /** Font scale (0.25..1) that makes the text fit the box height ('shrink' autofit). */

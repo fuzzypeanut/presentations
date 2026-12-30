@@ -346,13 +346,15 @@ export async function handlePaste(e: ClipboardEvent) {
     A.paste(json);
     return;
   }
+  const text = dt.getData('text/plain');
+  // Before the pictures: Excel and LibreOffice add a picture of the cells.
+  if (A.pasteTables(dt.getData('text/html'), !!text.trim())) return;
   const files = [...dt.files].filter((f) => f.type.startsWith('image/'));
   if (files.length) {
     for (const f of files) await A.insertImageBlob(f, f.name || 'Pasted image');
     return;
   }
-  const text = dt.getData('text/plain');
-  if (text && text.trim()) {
+  if (text.trim()) {
     if (/^https?:\/\/\S+\.(png|jpe?g|gif|webp|svg)(\?\S*)?$/i.test(text.trim())) return void A.insertImageFromUrl(text.trim());
     A.pastePlainText(text);
     return;
