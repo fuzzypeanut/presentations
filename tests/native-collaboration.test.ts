@@ -118,6 +118,20 @@ describe('hosted collaboration', () => {
     expect([nameOf(shown!, 0, 0), nameOf(shown!, 0, 1)]).toEqual(['Ana 3', 'Ben']);
   });
 
+  it('keeps what a member changed while a change too large for one request is saved', async () => {
+    for (const when of [1, 2]) {
+      const { server, id, ana, mine, theirs } = await shared();
+      server.beforeSave = () => {
+        if (server.saves !== when) return;
+        server.revision++;
+        server.put('slide:' + theirs.slides[1].id, rename(theirs, 1, 1, 'Ben').slides[1]);
+      };
+      await ana.save({ ...mine, slides: mine.slides.map(slide => ({ ...slide, notes: 'n'.repeat(1_500_000) })) });
+      const stored = await latest(server, id);
+      expect([nameOf(stored, 1, 1), ...stored.slides.map(slide => slide.notes.length)]).toEqual(['Ben', 1_500_000, 1_500_000]);
+    }
+  });
+
   it('stops a save that members keep overtaking, keeps the edit and saves it once they pause', async () => {
     const { server, id, ana, mine, theirs } = await shared();
     let others = 0;

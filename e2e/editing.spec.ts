@@ -355,6 +355,47 @@ test.describe('object editing', () => {
     expect(await ed(app, (e) => [e.doc.title, e.elements.length])).toEqual([before, 0]);
   });
 
+  test('a name that is too long is shortened, and the member is told', async ({ app }) => {
+    await openApp(app);
+    const title = app.getByLabel('Presentation title');
+    await title.fill('a\tb' + 'c'.repeat(200));
+    await title.press('Enter');
+    await expect(title).toHaveValue('a b' + 'c'.repeat(157));
+    await expect(app.getByTestId('toast')).toHaveText('The name was shortened to 160 characters.');
+  });
+
+  test('text that makes a slide too large is refused and not shown either', async ({ app }) => {
+    await blankSlide(app);
+    await app.evaluate(() => (globalThis as any).__fpActions.insertTextBox());
+    await ed(app, (e) => e.exec('test', (d: any) => {
+      const slide = d.slides.find((x: any) => x.id === e.currentSlideId);
+      slide.notes = 'n'.repeat(2_600_000 - JSON.stringify(slide).length - 20);
+    }));
+    const text = app.locator('[contenteditable="true"]').first();
+    await expect(text).toBeVisible();
+    await app.keyboard.insertText('Short');
+    await app.keyboard.insertText(' and much too long for this slide');
+    await expect(app.getByTestId('toast')).toHaveText('Could not edit text: A slide can have at most 2.6 MB of text and objects. Pictures do not count.');
+    await expect(text).toHaveText('Short');
+    expect(await ed(app, (e) => e.editingBody.paragraphs[0].runs[0].text)).toBe('Short');
+  });
+
+  test('a height for level lines leaves them where they are', async ({ app }) => {
+    await blankSlide(app);
+    await app.evaluate(() => (globalThis as any).__fpActions.insertLine(false));
+    await ed(app, (e) => e.exec('test', (d: any) => {
+      const s = d.slides.find((x: any) => x.id === e.currentSlideId);
+      const [line] = s.elements;
+      s.elements = [{ ...line, id: 'one', x: 100, y: 200, w: 300, h: 0 }, { ...line, id: 'two', x: 150, y: 200, w: 300, h: 0 }];
+    }));
+    await menu(app, 'edit', 'Select all');
+    await app.getByTestId('toggle-panel').click();
+    await app.getByTestId('tab-format').click();
+    await app.getByTestId('prop-h').fill('50');
+    await app.getByTestId('prop-h').press('Enter');
+    expect(await ed(app, (e) => e.elements.map((x: any) => [x.x, x.y, x.w, x.h]))).toEqual([[100, 200, 300, 0], [150, 200, 300, 0]]);
+  });
+
   test('Page setup from the keyboard alone', async ({ app }) => {
     await openApp(app);
     await app.getByTestId('menu-file').focus();

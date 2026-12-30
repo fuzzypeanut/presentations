@@ -5,6 +5,7 @@ import type { AlignMode, OrderOp } from '../model/commands';
 import type { Asset, ChartKind, Paragraph, Presentation, RunStyle, ShapeKind, Slide, SlideElement } from '../model/types';
 import { createChart, createImage, createLine, createPresentation, createShape, createTable, createTextBox, structuredCloneSafe } from '../model/defaults';
 import { elementBounds, unionRect } from '../model/geometry';
+import { MAX_TITLE, storedTitle } from '../model/limits';
 import { applyParagraphProps, orderRange } from '../model/text';
 import { isEmbeddedRaster, uid } from '../model/util';
 import { adapters, blobToDataUrl } from '../adapters/local';
@@ -56,6 +57,12 @@ function addAndSelect(label: string, els: SlideElement[]) {
 }
 
 /* ------------------------------------------------------------- slides */
+
+export function renamePresentation(name: string) {
+  const title = storedTitle(name);
+  if (title !== ed.doc.title) ed.exec('Rename presentation', C.renamePresentation(title));
+  if ([...name.trim()].length > MAX_TITLE) ed.toast(`The name was shortened to ${MAX_TITLE} characters.`);
+}
 
 export function newSlide(layoutId?: string) {
   const current = ed.slide;

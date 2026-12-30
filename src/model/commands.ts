@@ -10,6 +10,7 @@ import type {
 } from './types';
 import { connectionSite, elementBounds, lineFromEnds, unionRect } from './geometry';
 import { slideFromLayout, structuredCloneSafe, tableCell } from './defaults';
+import { requireRoom } from './limits';
 import { applyParagraphProps, applyRunStyle, clearFormatting, isEmptyBody } from './text';
 import { isUnknown } from './unknown';
 import { uid } from './util';
@@ -49,6 +50,7 @@ export function expandGroups(elements: readonly SlideElement[], ids: readonly st
 
 export function addSlide(layoutId: string, afterSlideId?: string | null, newId?: string): Recipe {
   return (d) => {
+    requireRoom(d.slides.length + 1);
     const layout = d.layouts.find((l) => l.id === layoutId) ?? d.layouts[0];
     const slide = slideFromLayout(layout);
     if (newId) slide.id = newId;
@@ -60,6 +62,7 @@ export function addSlide(layoutId: string, afterSlideId?: string | null, newId?:
 /** Insert ready-made slides (paste, import). Ids are re-assigned. */
 export function insertSlides(slides: Slide[], index: number, newIds?: string[]): Recipe {
   return (d) => {
+    requireRoom(d.slides.length + slides.length);
     const clones = slides.map((s, i) => cloneSlide(s, newIds?.[i]));
     d.slides.splice(Math.max(0, Math.min(index, d.slides.length)), 0, ...clones);
   };
@@ -103,6 +106,7 @@ export function duplicateSlides(ids: string[], newIds?: string[]): Recipe {
   return (d) => {
     const sorted = d.slides.filter((s) => ids.includes(s.id));
     if (!sorted.length) return;
+    requireRoom(d.slides.length + sorted.length);
     const lastIdx = d.slides.findIndex((s) => s.id === sorted[sorted.length - 1].id);
     const copies = sorted.map((s, i) => cloneSlide(s as Slide, newIds?.[i]));
     d.slides.splice(lastIdx + 1, 0, ...copies);

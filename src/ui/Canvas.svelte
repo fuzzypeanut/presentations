@@ -374,8 +374,9 @@
     if (!o) return;
     if (o.kind === 'draw') finishDraw(o, toSlide(e), e);
     if (o.kind === 'guide') finishGuide(o, toSlide(e));
-    if (o.kind === 'resize' || o.kind === 'move') {
-      for (const id of o.kind === 'move' ? o.ids : [...o.orig.keys()]) {
+    if (o.kind === 'resize') {
+      for (const [id, before] of o.orig) {
+        if (elements.find((x) => x.id === id) === before) continue; // only a click
         ed.autoSize(id, null, o.key);
         ed.refit(id, o.key);
       }
@@ -429,8 +430,8 @@
     const b = o.box;
     const x0 = hx < 0 ? b.x + b.w : b.x;
     const y0 = hy < 0 ? b.y + b.h : b.y;
-    let sx = hx ? Math.max(0.05, ((p.x - x0) * hx) / b.w) : 1;
-    let sy = hy ? Math.max(0.05, ((p.y - y0) * hy) / b.h) : 1;
+    let sx = hx && b.w ? Math.max(0.05, ((p.x - x0) * hx) / b.w) : 1;
+    let sy = hy && b.h ? Math.max(0.05, ((p.y - y0) * hy) / b.h) : 1;
     if (e.shiftKey && hx && hy) sx = sy = Math.max(sx, sy);
     const geoms: Record<string, any> = {};
     for (const [id, el] of o.orig) {

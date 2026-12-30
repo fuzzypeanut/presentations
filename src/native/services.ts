@@ -1,6 +1,7 @@
 import type { DocumentSummary, PersistenceAdapter, RevisionHistoryAdapter } from '../adapters/interfaces';
 import { createPresentation } from '../model/defaults';
 import { incomplete, inspect, normalize, normalizeSlide, pruneAssets } from '../model/serialize';
+import { MAX_CHUNKS, requireRoom, requireSize, storable, storedTitle } from '../model/limits';
 import { mergePresentations } from './merge';
 import { transient, watched } from './availability';
 import { LocalDraftJournal } from './drafts';
@@ -25,6 +26,9 @@ type Head = { id: string; revision: number };
 type AssetDescriptor = Omit<Asset, 'data'> & { chunks: number };
 const blockSize = 900_000;
 const maximumRequest = 2_700_000;
+/** Every slide changed or removed, and `meta`. The service has the same limit. */
+const maximumParts = 1001;
+const maximumObjects = 256;
 const path = '/decks';
 const saveAttempts = 20;
 const readAttempts = 20;
@@ -52,6 +56,26 @@ function descriptor(doc: Presentation): Descriptor {
   return { ...rest, meta: { ...rest.meta, modified: rest.meta.created }, slideIds: slides.map(slide => slide.id), assetIds: Object.keys(assets) };
 }
 
+const bytes = (text: string) => new TextEncoder().encode(text).length;
+/** Whether a change fits in one request, with room for its identifier. */
+const fits = (command: { parts: Part[] }) => command.parts.length <= maximumParts && bytes(JSON.stringify(command)) < maximumRequest - 1000;
+
+/** As few requests as possible. */
+function batches(parts: Part[]): Part[][] {
+  const lists: Part[][] = [];
+  let room = 0;
+  for (const part of parts) {
+    const size = bytes(JSON.stringify(part)) + 1;
+    if (size > room || lists.at(-1)!.length === maximumParts) {
+      lists.push([]);
+      room = maximumRequest - 1000;
+    }
+    lists.at(-1)!.push(part);
+    room -= size;
+  }
+  return lists;
+}
+
 const equal = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 function slidePart(slide: Slide, previous?: Slide): Part | undefined {
@@ -62,8 +86,8 @@ function slidePart(slide: Slide, previous?: Slide): Part | undefined {
     const {elements: old, ...oldProperties} = previous;
     if (equal(properties, oldProperties) && elements.length === old.length
       && elements.every((element, index) => element.id === old[index].id)) {
-      return {key, objects: elements.flatMap((element, index) =>
-        equal(element, old[index]) ? [] : [{id: element.id, value: element}])};
+      const objects = elements.flatMap((element, index) => equal(element, old[index]) ? [] : [{id: element.id, value: element}]);
+      if (objects.length <= maximumObjects) return {key, objects};
     }
   }
   return {key, body: slide};
@@ -72,6 +96,7 @@ function slidePart(slide: Slide, previous?: Slide): Part | undefined {
 function assetParts(asset: Asset): Part[] {
   const { data, ...meta } = asset;
   const chunks = Math.ceil(data.length / blockSize);
+  if (chunks > MAX_CHUNKS) throw new Error(`The picture ${asset.name ?? ''} is too large. Use one up to 16 MiB.`);
   return [
     { key: 'asset:' + asset.id, body: { ...meta, chunks } },
     ...Array.from({ length: chunks }, (_, index) => ({
@@ -110,8 +135,9 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     const replay = JSON.stringify(command);
     let receipt = receipts.get(replay);
     if (!receipt) {
-      const body = JSON.stringify({ ...command, requestId: crypto.randomUUID() });
-      if (new TextEncoder().encode(body).length > maximumRequest) {
+      // The last check of the content. Without it, a refused character would keep every later change from being saved.
+      const body = storable(JSON.stringify({ ...command, requestId: crypto.randomUUID() }));
+      if (bytes(body) > maximumRequest) {
         throw new Error('This change exceeds the size limit. Make smaller edits and try again.');
       }
       receipt = { body, revision };
@@ -158,7 +184,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     const assets: Record<string, Asset> = {};
     for (const assetId of ids) {
       const { chunks, ...meta } = await part<AssetDescriptor>('asset:' + assetId);
-      if (!Number.isInteger(chunks) || chunks < 1 || chunks > 30) throw new Error('Invalid stored image.');
+      if (!Number.isInteger(chunks) || chunks < 1 || chunks > MAX_CHUNKS) throw new Error('Invalid stored image.');
       const blocks: string[] = [];
       for (let i = 0; i < chunks; i++) blocks.push(await part(`chunk:${assetId}:${i}`));
       assets[assetId] = { ...meta, data: blocks.join('') };
@@ -326,18 +352,33 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       const revision = this.observed.get(doc.id)!.revision;
       return { id: String(revision), docId: doc.id, created: new Date().toISOString(), label, slideCount: doc.slides.length };
     }
-    const created = { ...doc, id: crypto.randomUUID() };
-    const cleaned = pruneAssets(created);
-    await this.write({ operation: 'create', id: cleaned.id, title: cleaned.title, slideCount: cleaned.slides.length,
-      parts: [{ key: 'meta', body: descriptor(cleaned) }, ...cleaned.slides.map(slide => ({ key: 'slide:' + slide.id, body: slide })),
-        ...Object.values(cleaned.assets).flatMap(assetParts)],
+    requireRoom(doc.slides.length);
+    requireSize(doc);
+    const cleaned = pruneAssets({ ...doc, id: crypto.randomUUID(), title: storedTitle(doc.title) });
+    const command = (doc: Presentation) => ({ operation: 'create', id: doc.id, title: doc.title, slideCount: doc.slides.length,
+      parts: [{ key: 'meta', body: descriptor(doc) }, ...doc.slides.map(slide => ({ key: 'slide:' + slide.id, body: slide })),
+        ...Object.values(doc.assets).flatMap(assetParts)],
     });
-    this.observed.set(cleaned.id, { revision: 1, doc: cleaned, seen: cleaned });
+    const store = async (doc: Presentation) => {
+      await this.write(command(doc));
+      this.observed.set(doc.id, { revision: 1, doc, seen: doc });
+    };
+    if (fits(command(cleaned))) await store(cleaned);
+    else {
+      // Begins with an empty slide. The rest follows like a change.
+      const { id, layoutId } = cleaned.slides[0];
+      await store({ ...cleaned, assets: {}, slides: [normalizeSlide({ id, layoutId, elements: [] }, cleaned.layouts)] });
+      try { await this.save(cleaned); } catch (failure) {
+        await this.remove(cleaned.id).catch(() => {});
+        throw failure;
+      }
+    }
     return cleaned;
   }
 
   save(doc: Presentation): Promise<void> {
-    const task = this.queue.then(() => this.saveChanges(pruneAssets(doc)));
+    const title = storedTitle(doc.title);
+    const task = this.queue.then(() => this.saveChanges(pruneAssets(title === doc.title ? doc : { ...doc, title })));
     this.queue = task.catch(() => {});
     return task;
   }
@@ -383,48 +424,55 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
   }
 
   private async send(doc: Presentation, previous: Observed, receipts: Map<string, Receipt>) {
-    const actions: Part[] = [];
+    const added: Part[] = [];
+    const changed: Part[] = [];
+    const last: Part[] = [];
     const old = previous.doc;
     const oldSlides = new Map(old.slides.map(slide => [slide.id, slide]));
     for (const slide of doc.slides) {
       const change = slidePart(slide, oldSlides.get(slide.id));
-      if (change) actions.push(change);
+      if (change) (oldSlides.has(slide.id) ? changed : added).push(change);
       oldSlides.delete(slide.id);
     }
-    for (const id of oldSlides.keys()) actions.push({ key: 'slide:' + id, body: null });
+    for (const id of oldSlides.keys()) last.push({ key: 'slide:' + id, body: null });
     const meta = descriptor(doc);
-    const oldMeta = descriptor(old);
+    if (!equal(meta, descriptor(old))) last.push({ key: 'meta', body: meta });
+    const command = (parts: Part[]) => ({
+      operation: 'save', id: doc.id, parts,
+      ...(doc.title !== old.title ? {title: doc.title} : {}),
+      ...(doc.slides.length !== old.slides.length ? {slideCount: doc.slides.length} : {}),
+    });
+    // Members see a change as a whole. When it does not fit in one request, the new slides go ahead: nobody sees them
+    // before `meta` names them. Only a change of the present slides that is still too large arrives in steps.
+    let early: Part[] = [];
+    let actions = [...added, ...changed, ...last];
+    if (!fits(command(actions))) [early, actions] = [added, [...changed, ...last]];
+    if (!fits(command(actions))) [early, actions] = [[...added, ...changed], last];
     const newAssets = Object.values(doc.assets).filter(asset => !equal(old.assets[asset.id], asset));
     // Upload large assets in parts before the revision that references them.
     // A failed upload never points the live deck at an incomplete asset.
     let revision = previous.revision;
     let uninterrupted = true;
-    for (const asset of newAssets) {
-      for (const part of assetParts(asset)) {
-        const result = await this.write({ operation: 'save', id: doc.id, parts: [part] }, revision, receipts);
-        uninterrupted &&= result.revision === revision + 1;
-        revision = result.revision;
-      }
+    for (const parts of [...newAssets.flatMap(assetParts).map(part => [part]), ...batches(early)]) {
+      const result = await this.write({ operation: 'save', id: doc.id, parts }, uninterrupted ? revision : previous.revision, receipts);
+      uninterrupted &&= result.revision === revision + 1;
+      revision = result.revision;
     }
-    if (JSON.stringify(meta) !== JSON.stringify(oldMeta)) actions.push({ key: 'meta', body: meta });
     if (!actions.length) return {revision, uninterrupted};
-    const next = await this.write({
-      operation: 'save', id: doc.id, parts: actions,
-      ...(doc.title !== old.title ? {title: doc.title} : {}),
-      ...(doc.slides.length !== old.slides.length ? {slideCount: doc.slides.length} : {}),
-    }, uninterrupted ? revision : previous.revision, receipts);
+    const next = await this.write(command(actions), uninterrupted ? revision : previous.revision, receipts);
     return {revision: next.revision, uninterrupted: uninterrupted && next.revision === revision + 1};
   }
 
   async rename(item: Summary, title: string) {
-    await this.write({ operation: 'rename', id: item.id, title }, item.revision);
+    await this.write({ operation: 'rename', id: item.id, title: storedTitle(title) }, item.revision);
   }
   async duplicate(item: Summary) {
-    return this.write({ operation: 'duplicate', id: crypto.randomUUID(), title: (item.title + ' (copy)').slice(0, 160), source: item.id });
+    return this.write({ operation: 'duplicate', id: crypto.randomUUID(), title: [...item.title].slice(0, 153).join('') + ' (copy)', source: item.id });
   }
   async remove(id: string, knownRevision?: number) {
     const revision = knownRevision ?? (await this.request<Summary>(path + '?id=' + encodeURIComponent(id))).revision;
     await this.write({ operation: 'delete', id }, revision);
     this.observed.delete(id);
+    this.attempts.delete(id);
   }
 }

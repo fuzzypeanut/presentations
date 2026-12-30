@@ -310,7 +310,8 @@ export function handleKeydown(e: KeyboardEvent) {
 }
 
 export function handleCopy(e: ClipboardEvent, cut = false) {
-  if (overlayOpen() || isFormField(e.target) || inTextEditor(e.target)) return;
+  // The text editor has handled it already. Its place may be new then, so the target tells nothing.
+  if (e.defaultPrevented || overlayOpen() || isFormField(e.target) || inTextEditor(e.target)) return;
   if (ed.focusArea === 'notes') return;
   // The event names the place of the text selection, not the focused button.
   if (cut && !onSelection(document.activeElement)) return;
@@ -336,7 +337,7 @@ function collectText(payload: string): string[] {
 }
 
 export async function handlePaste(e: ClipboardEvent) {
-  if (overlayOpen() || isFormField(e.target) || inTextEditor(e.target)) return;
+  if (e.defaultPrevented || overlayOpen() || isFormField(e.target) || inTextEditor(e.target)) return;
   if (ed.focusArea === 'notes') return;
   const dt = e.clipboardData;
   if (!dt) return;
