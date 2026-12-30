@@ -682,9 +682,13 @@ export async function openFile() {
   if (f) await importFile(f);
 }
 
+/** Whether a file is being imported. Nothing of it is stored before its end. */
+export const progress = { importing: false };
+
 export async function importFile(f: File) {
   const fmt = formatForFile(f.name);
   if (!fmt?.import) return ed.toast(`Unsupported file type: ${f.name}`, 'error');
+  progress.importing = true;
   try {
     if (!(await saveNow())) return;
     if (f.size > 32 * 1024 * 1024) throw new Error('This presentation file exceeds 32 MiB.');
@@ -698,6 +702,8 @@ export async function importFile(f: File) {
   } catch (e) {
     console.error(e);
     ed.toast(`Could not open ${f.name}: ${(e as Error).message}`, 'error');
+  } finally {
+    progress.importing = false;
   }
 }
 

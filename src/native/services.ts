@@ -59,7 +59,10 @@ function descriptor(doc: Presentation): Descriptor {
 
 const bytes = (text: string) => new TextEncoder().encode(text).length;
 /** Whether a change fits in one request, with room for its identifier. */
-const fits = (command: { parts: Part[] }) => command.parts.length <= maximumParts && bytes(JSON.stringify(command)) < maximumRequest - 1000;
+const fits = (command: { parts: Part[] }) => command.parts.length <= maximumParts
+  // Without writing all pictures of a presentation as one text only to measure it.
+  && command.parts.reduce((size, part) => size + ('body' in part && typeof part.body === 'string' ? part.body.length : 0), 0) < maximumRequest
+  && bytes(JSON.stringify(command)) < maximumRequest - 1000;
 
 /** As few requests as possible. */
 function batches(parts: Part[]): Part[][] {

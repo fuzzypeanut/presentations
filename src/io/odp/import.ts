@@ -259,7 +259,7 @@ async function picture(href: string, ctx: Ctx): Promise<string | null> {
   reportHidden(mime, href, ctx.slideNo, ctx.issues);
   const d = imageDims(bytes) ?? { w: 400, h: 300 };
   const id = uid('asset');
-  ctx.assets[id] = { id, mime, data: `data:${mime};base64,${bytesToBase64(bytes)}`, w: d.w, h: d.h, name: href.split('/').pop() };
+  ctx.assets[id] = { id, mime, data: `data:${mime};base64,${await bytesToBase64(bytes)}`, w: d.w, h: d.h, name: href.split('/').pop() };
   ctx.assetByPath.set(href, id);
   return id;
 }

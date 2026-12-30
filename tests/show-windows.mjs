@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {crc32, deflateSync} from 'node:zlib';
+import {crc32, deflateSync, inflateSync} from 'node:zlib';
 import {chromium, firefox} from 'playwright-core';
 
 const limit = 5000; // the platform's revocation limit, PRD 0002
@@ -139,10 +139,10 @@ function lossyFile() {
   return {name:'report.odp', mimeType:'application/vnd.oasis.opendocument.presentation', buffer:Buffer.concat([local, directory, end])};
 }
 /** Red on the left, green at the top right, transparent at the bottom right. */
-function picture(width, height) {
+function picture(width, height, last = 0) {
   const rows = Buffer.alloc((width * 4 + 1) * height);
   for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
-    rows.set(x < width / 2 ? [230, 20, 40, 255] : y < height / 2 ? [10, 200, 60, 255] : [0, 0, 0, 0], y * (width * 4 + 1) + 1 + x * 4);
+    rows.set(x < width / 2 ? [230, 20, 40, 255] : y < height / 2 ? [10, 200, 60, 255] : [0, 0, 0, last], y * (width * 4 + 1) + 1 + x * 4);
   }
   const chunk = (type, data) => {
     const body = Buffer.concat([Buffer.from(type), data]), ends = Buffer.alloc(8);
@@ -155,6 +155,21 @@ function picture(width, height) {
   header.writeUInt32BE(height, 4);
   header.set([8, 6], 8);
   return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+/** The colors and the transparency of a picture in a PDF, whose rows hold the difference to the row above. */
+function pdfPicture(text) {
+  const [color, alpha] = [...text.matchAll(/\/Subtype \/Image\n([^]*?)>>\nstream\n/g)].map(({0:all, 1:head, index}) => {
+    const start = index + all.length, [length, width, channels] = ['Length', 'Width', 'Colors'].map(key => Number(new RegExp('/' + key + ' (\\d+)').exec(head)?.[1]));
+    return {head, data:Buffer.from(text.slice(start, start + length), 'latin1'), width, channels};
+  }).filter(({head}) => /\/FlateDecode/.test(head)).map(({data, width, channels}) => {
+    const rows = inflateSync(data), size = width * channels + 1, out = [];
+    for (let at = 0; at < rows.length; at += size) {
+      assert.equal(rows[at], 2);
+      out.push(rows.subarray(at + 1, at + size).map((value, i) => value + (out.at(-1)?.[i] ?? 0)));
+    }
+    return (x, y) => [...out[y].subarray(x * channels, (x + 1) * channels)];
+  });
+  return (x, y) => [...color(x, y), ...alpha(x, y)];
 }
 /** The percentage of red and of green in what the browser shows of an element, measured on a page without the policy. */
 async function shown(locator) {
@@ -814,7 +829,10 @@ const cases = {
       await page.getByTestId('menu-download').hover();
       await page.getByTestId('download-' + format).click();
       const text = await readFile(await (await download).path(), 'latin1');
-      if (format === 'pdf') assert.match(text, /\/SMask /, 'the transparent part of a picture in the PDF');
+      if (format === 'pdf') {
+        const color = pdfPicture(text);
+        assert.deepEqual([color(10, 90), color(290, 10), color(290, 90)], [[230, 20, 40, 255], [10, 200, 60, 255], [0, 0, 0, 0]]);
+      }
       assert.ok((text.match(count) ?? []).length >= (pastes ? 3 : 2), format + ' has ' + (text.match(count) ?? []).length + ' pictures');
       // Some exports show a report.
       await page.waitForTimeout(500);
@@ -1023,6 +1041,38 @@ const cases = {
         centered:Math.abs(text.left + text.right - box.left - box.right) < 4};
     }));
     assert.deepEqual(places, Array(2).fill({wide:true, inside:true, centered:true}));
+  },
+  async 'S31 the page answers during an export of large pictures'() {
+    const service = await presentation();
+    // Opaque, so that the PDF gets photographs, and one with a transparent part.
+    const ids = ['a', 'b', 'c', 'd', 'clear'], files = [picture(2800, 2000, 255), picture(2800, 2000)];
+    const parts = Object.fromEntries(ids.flatMap(id => [['asset:' + id, {id, mime:'image/png', w:2800, h:2000, name:id, chunks:1}],
+      ['chunk:' + id + ':0', 'data:image/png;base64,' + files[id === 'clear' ? 1 : 0].toString('base64') ]]));
+    service.set({...parts, meta:{...service.value('meta'), assetIds:ids}, 'slide:one':{...service.value('slide:one'), elements:ids.map((id, index) =>
+      ({id:'image-' + id, assetId:id, type:'image', x:100 * index, y:20, w:280, h:200, rotation:0, opacity:1, crop:{l:0, t:0, r:0, b:0}, flipH:false, flipV:false,
+        lockAspect:true, stroke:{color:null, width:1, dash:'solid'}}))}});
+    const page = await (await member(service)).newPage();
+    await page.goto(address(service.id));
+    await eventually(async () => assert.equal(await page.getByTestId('slide-host').locator('canvas[data-ready]').count(), ids.length), 'the pictures', 30000);
+    await page.evaluate(() => {
+      let last = performance.now();
+      window.longest = 0;
+      setInterval(() => { window.longest = Math.max(window.longest, performance.now() - last); last = performance.now(); }, 10);
+    });
+    for (const format of ['pdf', 'pptx', 'odp']) {
+      const download = page.waitForEvent('download', {timeout:60000});
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-download').hover();
+      await page.evaluate(() => { window.longest = 0; });
+      await page.getByTestId('download-' + format).click();
+      await (await download).path();
+      const longest = await page.evaluate(() => window.longest);
+      console.log('     ' + format + ': the page stood still for ' + Math.round(longest) + ' ms at most');
+      // The Shell reloads a page that stands still for two seconds. Many members have slower computers than this one.
+      assert.ok(longest < 700, format + ': ' + Math.round(longest) + ' ms');
+      await page.waitForTimeout(500);
+      if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
+    }
   },
   async 'S27 a new text box and a caret take text and formatting'() {
     const service = await presentation();

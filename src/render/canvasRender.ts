@@ -413,7 +413,8 @@ export function drawSlide(ctx: Ctx2D, doc: Presentation, slide: Slide, opts: Ren
 }
 
 /** Load every image asset the slides use (browser only). */
-export async function loadImages(doc: Presentation, slides: Slide[]): Promise<Map<string, HTMLCanvasElement>> {
+/** The pictures on these slides, and on all masters and layouts. */
+export function pictureIds(doc: Presentation, slides: Slide[]): Set<string> {
   const ids = new Set<string>();
   const add = (els: SlideElement[]) => els.forEach((e) => e.type === 'image' && ids.add(e.assetId));
   for (const s of slides) {
@@ -428,10 +429,14 @@ export async function loadImages(doc: Presentation, slides: Slide[]): Promise<Ma
     add(m.elements);
     if (m.background.image) ids.add(m.background.image);
   });
+  return ids;
+}
+
+async function loadImages(doc: Presentation, slides: Slide[]): Promise<Map<string, HTMLCanvasElement>> {
   const out = new Map<string, HTMLCanvasElement>();
-  await Promise.all([...ids].map(async (id) => {
+  await Promise.all([...pictureIds(doc, slides)].map(async (id) => {
     const a = doc.assets[id];
-    const picture = a && await pictureCanvas(a.data, 2880); // 288 for each inch of a PDF page of 10 inches. All are in memory together.
+    const picture = a && await pictureCanvas(a.data, 2880);
     if (picture) out.set(id, picture);
   }));
   return out;
