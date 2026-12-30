@@ -1,7 +1,7 @@
 import type { DocumentSummary, PersistenceAdapter, RevisionHistoryAdapter } from '../adapters/interfaces';
 import { createPresentation } from '../model/defaults';
 import { incomplete, inspect, normalize, normalizeSlide, pruneAssets } from '../model/serialize';
-import { requireRoom, storable, storedTitle } from '../model/limits';
+import { MAX_CHUNKS, requireRoom, requireSize, storable, storedTitle } from '../model/limits';
 import { mergePresentations } from './merge';
 import { transient, watched } from './availability';
 import { LocalDraftJournal } from './drafts';
@@ -96,6 +96,7 @@ function slidePart(slide: Slide, previous?: Slide): Part | undefined {
 function assetParts(asset: Asset): Part[] {
   const { data, ...meta } = asset;
   const chunks = Math.ceil(data.length / blockSize);
+  if (chunks > MAX_CHUNKS) throw new Error(`The picture ${asset.name ?? ''} is too large. Use one up to 16 MiB.`);
   return [
     { key: 'asset:' + asset.id, body: { ...meta, chunks } },
     ...Array.from({ length: chunks }, (_, index) => ({
@@ -183,7 +184,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
     const assets: Record<string, Asset> = {};
     for (const assetId of ids) {
       const { chunks, ...meta } = await part<AssetDescriptor>('asset:' + assetId);
-      if (!Number.isInteger(chunks) || chunks < 1 || chunks > 30) throw new Error('Invalid stored image.');
+      if (!Number.isInteger(chunks) || chunks < 1 || chunks > MAX_CHUNKS) throw new Error('Invalid stored image.');
       const blocks: string[] = [];
       for (let i = 0; i < chunks; i++) blocks.push(await part(`chunk:${assetId}:${i}`));
       assets[assetId] = { ...meta, data: blocks.join('') };
@@ -352,6 +353,7 @@ export class HostedPresentations implements PersistenceAdapter, RevisionHistoryA
       return { id: String(revision), docId: doc.id, created: new Date().toISOString(), label, slideCount: doc.slides.length };
     }
     requireRoom(doc.slides.length);
+    requireSize(doc);
     const cleaned = pruneAssets({ ...doc, id: crypto.randomUUID(), title: storedTitle(doc.title) });
     const command = (doc: Presentation) => ({ operation: 'create', id: doc.id, title: doc.title, slideCount: doc.slides.length,
       parts: [{ key: 'meta', body: descriptor(doc) }, ...doc.slides.map(slide => ({ key: 'slide:' + slide.id, body: slide })),

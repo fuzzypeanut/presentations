@@ -364,6 +364,22 @@ test.describe('object editing', () => {
     await expect(app.getByTestId('toast')).toHaveText('The name was shortened to 160 characters.');
   });
 
+  test('text that makes a slide too large is refused and not shown either', async ({ app }) => {
+    await blankSlide(app);
+    await app.evaluate(() => (globalThis as any).__fpActions.insertTextBox());
+    await ed(app, (e) => e.exec('test', (d: any) => {
+      const slide = d.slides.find((x: any) => x.id === e.currentSlideId);
+      slide.notes = 'n'.repeat(2_600_000 - JSON.stringify(slide).length - 20);
+    }));
+    const text = app.locator('[contenteditable="true"]').first();
+    await expect(text).toBeVisible();
+    await app.keyboard.insertText('Short');
+    await app.keyboard.insertText(' and much too long for this slide');
+    await expect(app.getByTestId('toast')).toHaveText('Could not edit text: A slide can have at most 2.6 MB of text and objects. Pictures do not count.');
+    await expect(text).toHaveText('Short');
+    expect(await ed(app, (e) => e.editingBody.paragraphs[0].runs[0].text)).toBe('Short');
+  });
+
   test('a height for level lines leaves them where they are', async ({ app }) => {
     await blankSlide(app);
     await app.evaluate(() => (globalThis as any).__fpActions.insertLine(false));

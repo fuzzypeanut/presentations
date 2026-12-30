@@ -6,6 +6,7 @@
 import { applyPatches, type Patch } from 'immer';
 import type { ContainerRef, Paragraph, Presentation, RunStyle, ShapeKind, Slide, SlideElement, TextBody } from '../model/types';
 import { createPresentation } from '../model/defaults';
+import { requireSize } from '../model/limits';
 import { History, execute } from '../model/history';
 import { containerElements, expandGroups, findElement, setGeometry, setText, setTextBodyProps, type Recipe } from '../model/commands';
 import { applyRunStyle, commonStyle, domToTextPos, fullRange, isCollapsed, orderRange, replaceText, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
@@ -178,6 +179,7 @@ class EditorState {
     let r;
     try {
       r = execute(this.doc, recipe);
+      requireSize(r.doc, this.doc);
     } catch (err) {
       console.error(err);
       this.toast(`Could not ${label.toLowerCase()}: ${(err as Error).message}`, 'error');
@@ -336,9 +338,15 @@ class EditorState {
     const ed = this.editing;
     if (!body || !ed) return;
     const next: TextBody = { ...body, paragraphs };
-    this.exec('Edit text', setText(this.ref, ed.id, next, ed.cell ?? undefined), { coalesce: `text:${ed.id}:${ed.cell ?? ''}` });
+    if (!this.exec('Edit text', setText(this.ref, ed.id, next, ed.cell ?? undefined), { coalesce: `text:${ed.id}:${ed.cell ?? ''}` })
+      && JSON.stringify(paragraphs) !== JSON.stringify(body.paragraphs)) {
+      // The edit was refused, but the browser already shows it.
+      this.rerenderText(body, null);
+      return false;
+    }
     this.autoSize(ed.id, ed.cell ?? null, `text:${ed.id}:${ed.cell ?? ''}`);
     this.updateTextRange();
+    return true;
   };
 
   /** Puts text in place of all text that is being edited. */
@@ -346,8 +354,7 @@ class EditorState {
     const body = this.editingBody;
     if (!body || !this.textRoot) return;
     const { paragraphs, caret } = replaceText(body.paragraphs, fullRange(body), [text]);
-    this.onTextInput(paragraphs);
-    this.rerenderText({ ...body, paragraphs }, { start: caret, end: caret });
+    if (this.onTextInput(paragraphs)) this.rerenderText({ ...body, paragraphs }, { start: caret, end: caret });
   }
 
   /** Grow 'resize' text boxes and table rows to fit their text. */
@@ -480,9 +487,9 @@ class EditorState {
     }
     const caret = this.textRange;
     const next = applyRunStyle(body, range, patch);
-    this.exec('Format text', setText(this.ref, ed.id, next, ed.cell ?? undefined));
+    const stored = this.exec('Format text', setText(this.ref, ed.id, next, ed.cell ?? undefined));
     this.history.seal();
-    this.rerenderText(next, caret);
+    this.rerenderText(stored ? next : body, caret);
     this.autoSize(ed.id, ed.cell ?? null);
     return true;
   }

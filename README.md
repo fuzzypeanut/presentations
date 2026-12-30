@@ -122,7 +122,7 @@ A member can store presentations of 10 GiB, not counting the history. A server a
 
 ## Amounts
 
-A presentation has at most 1000 slides and a name of 160 characters. A change of any number of slides is stored as a whole. If it does not fit in one request, new slides go ahead, which nobody sees before the last request. Only a change of present slides that is itself larger than a request (2.7 MB) reaches other members in steps. A larger file is imported in steps too, and removed again if one of them is refused.
+A presentation has at most 1000 slides and a name of 160 characters. A change of any number of slides is stored as a whole. If it does not fit in one request, new slides go ahead, which nobody sees before the last request. Only a change of present slides that is itself larger than a request (2.7 MB) reaches other members in steps. A larger file is imported in steps too, and removed again if one of them is refused. Pictures are stored apart from the slides. The text and objects of one slide can have 2.6 MB; an edit beyond that is refused with a message.
 
 ## Memory
 

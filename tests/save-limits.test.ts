@@ -3,7 +3,7 @@ import { configureAdapters, createLocalAdapters } from '../src/adapters/local';
 import { configureFileHost, saveNow } from '../src/editor/actions';
 import { ed } from '../src/editor/store.svelte';
 import * as C from '../src/model/commands';
-import { createPresentation } from '../src/model/defaults';
+import { createImage, createPresentation } from '../src/model/defaults';
 import type { Presentation } from '../src/model/types';
 import { HostedPresentations, type Request } from '../src/native/services';
 
@@ -157,6 +157,50 @@ it('saves a change of very many objects on a slide', async () => {
   ed.exec('Move', C.setGeometry({ kind: 'slide', id: ed.slide.id }, Object.fromEntries(ed.slide.elements.map(({ id }) => [id, { x: 5 }]))));
   expect(await saveNow()).toBe(true);
   expect((await stored()).slides[0].elements.filter(element => element.x === 5)).toHaveLength(257);
+});
+
+it('stores pictures apart from the slide, so that large photos on one slide do not stop saving', async () => {
+  const { service, stored } = await editing();
+  const photo = (id: string) => ({ id, mime: 'image/png', data: 'data:image/png;base64,' + id[0].repeat(5_000_000), w: 1, h: 1 });
+  for (const id of ['a', 'b', 'c']) {
+    ed.exec('Insert image', d => {
+      C.addAsset(photo(id))(d);
+      C.addElements(ed.ref, [createImage(id, 0, 0, 100, 100)])(d);
+    });
+    expect(await saveNow()).toBe(true);
+  }
+  ed.exec('Background', d => {
+    C.addAsset(photo('d'))(d);
+    C.setSlideProps(all(), { background: { color: 'theme:lt1', image: 'd' } })(d);
+  });
+  ed.exec('Duplicate', C.pasteElements(ed.ref, ed.slide.elements, 12, []));
+  expect(await saveNow()).toBe(true);
+  expect(JSON.stringify(service.parts.get('slide:' + ed.slide.id)).length).toBeLessThan(20_000);
+  const { assets, slides } = await stored();
+  expect([Object.values(assets).map(({ data }) => data.length), slides[0].elements.filter(({ type }) => type === 'image').length])
+    .toEqual([Array(4).fill(photo('a').data.length), 6]);
+});
+
+it('refuses text and objects that make a slide too large, and goes on saving', async () => {
+  vi.spyOn(console, 'error').mockImplementation(() => {});
+  const { service, client } = await editing();
+  const [shape] = ed.slide.elements;
+  expect(ed.exec('Paste', C.addElements(ed.ref, Array.from({ length: 20_000 }, (_, number) => ({ ...shape, id: 'o' + number }))))).toBe(false);
+  expect(ed.toasts.at(-1)!.text).toBe('Could not paste: A slide can have at most 2.6 MB of text and objects. Pictures do not count.');
+  ed.exec('Notes', C.setSlideProps(all(), { notes: 'n'.repeat(2_500_000) }));
+  expect(await saveNow()).toBe(true);
+  ed.exec('Notes', C.setSlideProps(all(), { notes: 'é'.repeat(1_400_000) }));
+  ed.exec('Notes', C.setSlideProps(all(), { notes: 'Later' }));
+  expect([await saveNow(), service.parts.get('slide:' + ed.slide.id).notes]).toEqual([true, 'Later']);
+  const layouts = ed.doc.layouts.map(layout => ({ ...layout, name: 'n'.repeat(2_700_000) }));
+  expect(ed.exec('Layout', d => { d.layouts = layouts; })).toBe(false);
+
+  const revision = service.revision;
+  for (const doc of [filled(1, 'n'.repeat(2_700_000)), { ...createPresentation(), assets: {
+    big: { id: 'big', mime: 'image/png', data: 'data:image/png;base64,' + 'A'.repeat(28_000_000), w: 1, h: 1 } }, extra: 'big' } as Presentation]) {
+    await expect(client.create(doc)).rejects.toThrow(/at most 2.6 MB|too large/);
+  }
+  expect(service.revision).toBe(revision);
 });
 
 it('refuses more slides than can be stored, and goes on saving', async () => {
