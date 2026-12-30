@@ -1,12 +1,11 @@
 <script lang="ts">
-  import { isEmbeddedRaster } from '../model/util';
-
   import type { Asset, Paragraph, SlideElement, Theme } from '../model/types';
   import { arrowHead, arrowInset, elbowPoints, lineEnds, pathToSvg, shapePath, type Pt } from '../model/geometry';
   import { chartPrims } from '../model/chart';
   import { placeholderPrompt } from '../model/defaults';
   import { resolveColor } from '../model/util';
   import { isEmptyBody } from '../model/text';
+  import Picture from './Picture.svelte';
   import TextBlock from './TextBlock.svelte';
   import type { EditingState } from './types';
 
@@ -14,6 +13,7 @@
     el,
     theme,
     assets,
+    density,
     editing = null,
     prompts = false,
     hidden = false,
@@ -23,6 +23,8 @@
     el: SlideElement;
     theme: Theme;
     assets: Record<string, Asset>;
+    /** Device pixels for one pixel of the slide. */
+    density: number;
     editing?: EditingState | null;
     prompts?: boolean;
     hidden?: boolean;
@@ -100,10 +102,10 @@
     {@const fh = el.h / Math.max(0.01, 1 - el.crop.t - el.crop.b)}
     <div class="fp-img" style={flip}>
       {#if asset}
-        <img
-          src={isEmbeddedRaster(asset.data) ? asset.data : undefined}
-          alt={asset.name ?? ''}
-          draggable="false"
+        <Picture
+          src={asset.data}
+          alt={asset.name}
+          width={fw * density}
           style="left:{-el.crop.l * fw}px;top:{-el.crop.t * fh}px;width:{fw}px;height:{fh}px"
         />
       {:else}

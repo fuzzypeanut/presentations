@@ -11,18 +11,6 @@ function pdfFamily(family: string): string {
   return 'helvetica';
 }
 
-/** Rasterise images (jsPDF handles PNG/JPEG only) so every format embeds reliably. */
-async function normaliseImages(images: Map<string, CanvasImageSource>) {
-  for (const [id, img] of images) {
-    const el = img as HTMLImageElement;
-    const c = document.createElement('canvas');
-    c.width = Math.max(1, el.naturalWidth || 1);
-    c.height = Math.max(1, el.naturalHeight || 1);
-    c.getContext('2d')!.drawImage(el, 0, 0);
-    images.set(id, c);
-  }
-}
-
 export async function exportPdf(source: Presentation, opts: { includeHidden?: boolean } = {}): Promise<{ blob: Blob; issues: FidelityIssue[] }> {
   const { doc, issues: unknown } = withoutUnknown(source);
   const slides = doc.slides.filter((s) => opts.includeHidden || !s.hidden);
@@ -38,8 +26,8 @@ export async function exportPdf(source: Presentation, opts: { includeHidden?: bo
   const hPt = doc.size.h * 0.75;
   const pdf = new jsPDF({ unit: 'pt', format: [wPt, hPt], orientation: wPt >= hPt ? 'landscape' : 'portrait', compress: true });
   pdf.setProperties({ title: doc.title, creator: 'FuzzyPeanut Presentations' });
+  // Canvases, because jsPDF reads only PNG and JPEG files.
   const images = await loadImages(doc, slides);
-  await normaliseImages(images);
   slides.forEach((s, i) => {
     if (i > 0) pdf.addPage([wPt, hPt], wPt >= hPt ? 'landscape' : 'portrait');
     const ctx = pdf.context2d as unknown as Ctx2D;

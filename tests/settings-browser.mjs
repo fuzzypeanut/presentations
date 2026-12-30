@@ -1,19 +1,20 @@
 import assert from 'node:assert/strict';
+import {readFile} from 'node:fs/promises';
 import {chromium} from 'playwright-core';
 
 // Exercise the real native bundle in independent contexts, with settings transport simulated.
 const legacy = ["fp-ui-prefs", "{\"appTheme\":\"dark\"}"], choice = "dark";
 const key = 'org.fuzzypeanut.presentations.theme';
 const snapshot = {revision:0, values:{}}, writes = [];
+// The Shell's own policy, from the platform.
+const policy = /SHELL_CSP: &str =\s*"([^"]+)"/.exec(await readFile('/gateway/browser.rs', 'utf8'))[1];
 const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM, args:['--no-sandbox']});
 async function open() {
   const context = await browser.newContext();
   const page = await context.newPage();
   await page.route('https://fixture.test/**', route => route.request().url().endsWith('main.js')
     ? route.fulfill({path:'/dist/main.js',contentType:'text/javascript'})
-    // The Shell's policy, from components/gateway/src/browser.rs in the platform.
-    : route.fulfill({contentType:'text/html',body:'<main></main>',headers:{'content-security-policy':
-      "default-src 'self'; media-src 'self' blob:; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'"}}));
+    : route.fulfill({contentType:'text/html',body:'<main></main>',headers:{'content-security-policy':policy}}));
   await page.exposeFunction('settings', (path, body) => {
     if (path === '/settings/effective') {
       return {values:Object.fromEntries(Object.entries(snapshot.values).map(([k,value]) => [k,{value,source:'personal'}]))};

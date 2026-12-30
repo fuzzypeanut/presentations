@@ -1,4 +1,3 @@
-import { isEmbeddedRaster } from '../model/util';
 /**
  * Canvas 2D renderer of the model. Used for PDF export through jsPDF's
  * vector context2d (shapes and text stay vector) and for PNG snapshots.
@@ -9,6 +8,7 @@ import { chartPrims } from '../model/chart';
 import { resolveColor, resolveFont } from '../model/util';
 import { paraText, SOFT_BREAK } from '../model/text';
 import { isUnknown } from '../model/unknown';
+import { pictureCanvas } from './picture';
 
 export type Ctx2D = CanvasRenderingContext2D;
 
@@ -17,7 +17,7 @@ export interface RenderOptions {
   fontFamily?: (family: string) => string;
   bulletGlyphs?: [string, string, string];
   /** Pre-loaded images keyed by asset id. */
-  images: Map<string, CanvasImageSource>;
+  images: Map<string, HTMLCanvasElement>;
 }
 
 function tracePath(ctx: Ctx2D, cmds: PathCmd[]) {
@@ -223,15 +223,14 @@ function drawBackground(ctx: Ctx2D, bg: Background, doc: Presentation, opts: Ren
   ctx.fillStyle = cleanColor(resolveColor(bg.color, doc.theme, '#ffffff'));
   ctx.fillRect(0, 0, doc.size.w, doc.size.h);
   const img = bg.image ? opts.images.get(bg.image) : null;
-  const a = bg.image ? doc.assets[bg.image] : null;
-  if (img && a) {
+  if (img) {
     const W = doc.size.w;
     const H = doc.size.h;
     if (bg.fit === 'stretch') ctx.drawImage(img, 0, 0, W, H);
     else {
-      const s = bg.fit === 'contain' ? Math.min(W / a.w, H / a.h) : Math.max(W / a.w, H / a.h);
-      const w = a.w * s;
-      const h = a.h * s;
+      const s = bg.fit === 'contain' ? Math.min(W / img.width, H / img.height) : Math.max(W / img.width, H / img.height);
+      const w = img.width * s;
+      const h = img.height * s;
       ctx.save();
       ctx.beginPath();
       ctx.rect(0, 0, W, H);
@@ -414,7 +413,7 @@ export function drawSlide(ctx: Ctx2D, doc: Presentation, slide: Slide, opts: Ren
 }
 
 /** Load every image asset the slides use (browser only). */
-export async function loadImages(doc: Presentation, slides: Slide[]): Promise<Map<string, CanvasImageSource>> {
+export async function loadImages(doc: Presentation, slides: Slide[]): Promise<Map<string, HTMLCanvasElement>> {
   const ids = new Set<string>();
   const add = (els: SlideElement[]) => els.forEach((e) => e.type === 'image' && ids.add(e.assetId));
   for (const s of slides) {
@@ -429,23 +428,12 @@ export async function loadImages(doc: Presentation, slides: Slide[]): Promise<Ma
     add(m.elements);
     if (m.background.image) ids.add(m.background.image);
   });
-  const out = new Map<string, CanvasImageSource>();
-  await Promise.all(
-    [...ids].map(
-      (id) =>
-        new Promise<void>((resolve) => {
-          const a = doc.assets[id];
-          if (!a) return resolve();
-          const img = new Image();
-          img.onload = () => {
-            out.set(id, img);
-            resolve();
-          };
-          img.onerror = () => resolve();
-          img.src = isEmbeddedRaster(a.data) ? a.data : '';
-        }),
-    ),
-  );
+  const out = new Map<string, HTMLCanvasElement>();
+  await Promise.all([...ids].map(async (id) => {
+    const a = doc.assets[id];
+    const picture = a && await pictureCanvas(a.data);
+    if (picture) out.set(id, picture);
+  }));
   return out;
 }
 
