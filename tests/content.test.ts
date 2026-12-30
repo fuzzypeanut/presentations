@@ -161,6 +161,13 @@ it('refreshes a copy as one change, and only after the member has agreed', async
   expect(shown()[0]).toMatchObject({ x: 15, takenAt: '2026-12-31T10:00:00.000Z', table: table('6') });
   ed.undo();
   expect(shown()[0]).toMatchObject({ x: 15, table: table('5') });
+  // Another member locks it while the dialog is open.
+  ed.dialog = null;
+  await refreshContent(shown()[0]);
+  ed.exec('Lock', C.updateElements(ed.ref, ['fixed'], (e) => { e.locked = true; }));
+  request()!.submit({ live: false, alt: 'x' });
+  expect([shown()[0].table, said()]).toEqual([table('5'), 'Nothing was changed, because the content is locked now.']);
+  ed.undo();
   ed.dialog = null;
   await refreshContent(shown()[0]);
   ed.exec('Delete', C.deleteElements(ed.ref, ['fixed']));

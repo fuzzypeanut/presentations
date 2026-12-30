@@ -141,6 +141,10 @@ def inserted():
                                          [content(takenAt="2026-12-31T10:00:00.000Z"), content("two", live=True, title=None, takenAt=None, table=None)],
                                          [content("two", live=True, title=None, takenAt=None, table=None)]), 1):
         save(deck, revision, ("slide:first", dict(id="first", elements=elements, notes="")))
+    # In a layout and in a master, which are in the part meta, and once more without a change of it.
+    pages = {**meta(["first"], []), "layouts": [dict(id="layout", masterId="master", elements=[content("three")])]}
+    for revision, page in enumerate((pages, {**pages, "masters": [dict(id="master", elements=[content("four")])]}, {**pages, "layouts": []}), 6):
+        save(deck, revision, ("meta", page))
     assert [item["operation"] for item in request(f"decks?id={deck}&history=true")["items"]][0] == "save"
 
 

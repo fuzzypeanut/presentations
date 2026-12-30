@@ -449,10 +449,10 @@ async fn write(app: &App, who: &Claims, headers: &HeaderMap, body: Bytes) -> Res
         sqlx::query(
             "WITH content AS (
                  SELECT p.revision,ARRAY[e->'id',e->'provider',e->'reference',e->'live',e->'takenAt',e->'table',e->'picture'] AS element
-                 FROM deck_part p CROSS JOIN LATERAL jsonb_array_elements(
-                     CASE WHEN jsonb_typeof(p.body->'elements')='array' THEN p.body->'elements' ELSE '[]' END) e
-                 WHERE p.organization=$1 AND p.actor=$8 AND p.deck_id=$5 AND p.part LIKE 'slide:%' AND (p.revision=$7 OR p.superseded=$7)
-                   AND p.body @> '{\"elements\":[{\"type\":\"content\"}]}' AND e->>'type'='content')
+                 FROM deck_part p CROSS JOIN unnest(ARRAY['$.elements[*]','$.layouts[*].elements[*]','$.masters[*].elements[*]']::jsonpath[]) place
+                 CROSS JOIN LATERAL jsonb_path_query(p.body,place) e
+                 WHERE p.organization=$1 AND p.actor=$8 AND p.deck_id=$5 AND (p.part='meta' OR p.part LIKE 'slide:%')
+                   AND (p.revision=$7 OR p.superseded=$7) AND e->>'type'='content')
              INSERT INTO deck_mutation (organization,actor,request_id,digest,deck_id,action,revision)
              SELECT $1,$2,$3,$4,$5,$6,$7 WHERE EXISTS (
                  SELECT FROM content new WHERE revision=$7

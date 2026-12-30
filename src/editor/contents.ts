@@ -83,6 +83,7 @@ function change(mode: 'refresh' | 'fix' | 'edit', e: ContentElement, content?: C
     submit({ alt }) {
       const present = ed.ref.id === ref.id && ed.elements.find((other) => other.id === e.id);
       if (!present || !isContent(present) || present.reference !== e.reference) return ed.toast('Nothing was changed, because the content is no longer there.', 'error');
+      if (ed.readOnly || present.locked) return ed.toast('Nothing was changed, because the content is locked now.', 'error');
       const copy = content && fixedCopy(content, uid('asset'));
       if (copy && !fitsSlide(ref.id, { ...present, ...copy.fields }, present)) return ed.toast('Nothing was changed. This content is too large for one slide.', 'error');
       const changed = ed.exec(mode === 'refresh' ? 'Refresh content' : mode === 'fix' ? 'Store a fixed copy' : 'Change description', (d) => {

@@ -115,7 +115,7 @@ The object has the type `content` (`src/model/content.ts`). One that breaks a ru
 
 A member adds up to 50 such objects to a presentation. Undo, revisions, drafts and members who add at the same time can take it over that number, and nothing is removed. At most 60 different live sources are read at a time.
 
-The audit records a change that puts in, copies or renews such content as `insert_content` beside the change itself. The source records when it refuses content to a member, because only it knows, and a browser could leave it out.
+The audit records a saved change that puts in, copies or renews such content as `insert_content` beside the change itself, also in a layout or master. Restoring a revision, duplicating a presentation and importing a file have only their own record (`restore`, `duplicate`, `import`), also when there is such content in them. A file opened in the editor is saved as a new presentation and does have both. The source records when it refuses content to a member, because only it knows, and a browser could leave it out.
 
 Pull requests use the platform revision in `compat/suite.json`. Weekly and manually dispatched CI test the same application against the newest platform `v*` tag's contracts and deployment fixtures (main until the first tag). The SDK and design system stay pinned. These checks do not authorize a release or change the suite manifest.
 
