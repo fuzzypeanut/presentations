@@ -39,7 +39,7 @@ async function work() {
     for (const request of [...waiting]) {
       if (request.data !== data) continue;
       waiting.delete(request);
-      try { request.use(picture); } catch (error) { console.error(error); }
+      try { request.use(picture); } catch { request.use(null); } // Without memory for a canvas.
     }
     picture?.close();
   }
@@ -69,8 +69,8 @@ export function showPicture(data: string, canvas: HTMLCanvasElement, width: numb
   const keep = (whole: boolean) => {
     drawn.delete(canvas);
     drawn.set(canvas, { data, whole });
-    let pixels = 0;
-    for (const [kept] of [...drawn].reverse()) if ((pixels += kept.width * kept.height) > KEPT_PIXELS) drawn.delete(kept);
+    let pixels = 0, count = 0;
+    for (const [kept] of [...drawn].reverse()) if ((pixels += kept.width * kept.height) > KEPT_PIXELS || ++count > 200) drawn.delete(kept);
   };
   let best: HTMLCanvasElement | undefined;
   for (const [kept, entry] of drawn) if (entry.data === data && !(best && best.width >= kept.width)) best = kept;

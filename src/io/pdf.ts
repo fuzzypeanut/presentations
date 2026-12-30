@@ -11,6 +11,15 @@ function pdfFamily(family: string): string {
   return 'helvetica';
 }
 
+function transparent(canvas: HTMLCanvasElement): boolean {
+  const context = canvas.getContext('2d', { willReadFrequently: true })!;
+  for (let y = 0; y < canvas.height; y += 256) {
+    const { data } = context.getImageData(0, y, canvas.width, Math.min(256, canvas.height - y));
+    for (let i = 3; i < data.length; i += 4) if (data[i] < 255) return true;
+  }
+  return false;
+}
+
 export async function exportPdf(source: Presentation, opts: { includeHidden?: boolean } = {}): Promise<{ blob: Blob; issues: FidelityIssue[] }> {
   const { doc, issues: unknown } = withoutUnknown(source);
   const slides = doc.slides.filter((s) => opts.includeHidden || !s.hidden);
@@ -26,8 +35,11 @@ export async function exportPdf(source: Presentation, opts: { includeHidden?: bo
   const hPt = doc.size.h * 0.75;
   const pdf = new jsPDF({ unit: 'pt', format: [wPt, hPt], orientation: wPt >= hPt ? 'landscape' : 'portrait', compress: true });
   pdf.setProperties({ title: doc.title, creator: 'FuzzyPeanut Presentations' });
-  // Canvases, because jsPDF reads only PNG and JPEG files.
   const images = await loadImages(doc, slides);
+  for (const canvas of images.values()) {
+    // jsPDF asks a canvas for a JPEG file, which has no transparency, but takes PNG as well.
+    if (transparent(canvas)) canvas.toDataURL = () => HTMLCanvasElement.prototype.toDataURL.call(canvas, 'image/png');
+  }
   slides.forEach((s, i) => {
     if (i > 0) pdf.addPage([wPt, hPt], wPt >= hPt ? 'landscape' : 'portrait');
     const ctx = pdf.context2d as unknown as Ctx2D;

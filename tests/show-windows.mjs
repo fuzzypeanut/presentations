@@ -685,6 +685,7 @@ const cases = {
       await page.getByTestId('menu-download').hover();
       await page.getByTestId('download-' + format).click();
       const text = await readFile(await (await download).path(), 'latin1');
+      if (format === 'pdf') assert.match(text, /\/SMask /, 'the transparent part of a picture in the PDF');
       assert.ok((text.match(count) ?? []).length >= (pastes ? 3 : 2), format + ' has ' + (text.match(count) ?? []).length + ' pictures');
       // Some exports show a report.
       await page.waitForTimeout(500);

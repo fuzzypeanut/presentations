@@ -431,7 +431,7 @@ export async function loadImages(doc: Presentation, slides: Slide[]): Promise<Ma
   const out = new Map<string, HTMLCanvasElement>();
   await Promise.all([...ids].map(async (id) => {
     const a = doc.assets[id];
-    const picture = a && await pictureCanvas(a.data);
+    const picture = a && await pictureCanvas(a.data, 2880); // 288 for each inch of a PDF page of 10 inches. All are in memory together.
     if (picture) out.set(id, picture);
   }));
   return out;
