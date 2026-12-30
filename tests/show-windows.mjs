@@ -264,6 +264,135 @@ const closed = pages => Promise.all(pages.map(page => eventually(async () => {
   assert.equal(await page.locator('.fp-presentations [data-eid]').count(), 0);
 }, 'protected content is gone', limit)));
 
+/* ---------------------------------------------------- edits of text (S26) */
+
+const red = {italic:true, color:'#c00000'};
+const texts = {
+  empty:[{align:'center', runs:[{size:20, text:''}]}],
+  one:[{runs:[{text:'Hello'}]}],
+  several:[{align:'center', runs:[{bold:true, text:'Bold'}, {text:' plain'}]}, {align:'right', runs:[{...red, text:'Second'}]}, {runs:[{size:8, text:''}]}, {runs:[{text:'Last'}]}],
+  list:[{list:'bullet', runs:[{text:'First'}]}, {list:'number', level:1, runs:[{underline:true, text:'Item'}]}],
+};
+const softBreak = String.fromCharCode(11);
+const textOf = paragraph => paragraph.runs.map(run => run.text).join('');
+/** What an edit must store, worked out from single characters and without the code of the editor. */
+function expected(paragraphs, from, to, lines, starting = false) {
+  const characters = paragraphs.flatMap((paragraph, index) => [...index ? [{end:true}] : [], ...paragraph.runs.flatMap(({text, ...style}) => text ? [...text].map(text => ({text, style})) : [])]);
+  const {runs:[{text:_, ...none}]} = paragraphs[characters.slice(0, from).filter(item => item.end).length];
+  const near = item => item && !item.end ? item.style : undefined;
+  const style = (starting ? near(characters[from]) ?? near(characters[from - 1]) : from === to ? near(characters[from - 1]) ?? near(characters[from]) : near(characters[from]) ?? near(characters[from - 1])) ?? none;
+  const first = characters.slice(0, from).filter(item => item.end).length, last = characters.slice(0, to).filter(item => item.end).length;
+  const added = lines.flatMap((line, index) => [...index ? [{end:true, added:true}] : [], ...[...line].map(text => ({text, style}))]);
+  const properties = paragraphs.map(({runs, ...rest}) => ({rest, none:(({text, ...style}) => style)(runs[0])}));
+  const kept = [...properties.slice(0, first), ...lines.map(() => ({rest:properties[first].rest, none:style})), ...properties.slice(last + 1)];
+  const result = [[]];
+  for (const item of [...characters.slice(0, from), ...added, ...characters.slice(to)]) item.end ? result.push([]) : result.at(-1).push(item);
+  return result.map((line, index) => {
+    const runs = [];
+    for (const {text, style} of line) JSON.stringify(runs.at(-1)?.style) === JSON.stringify(style) ? runs.at(-1).text += text : runs.push({text, style});
+    return {...kept[index].rest, runs:runs.length ? runs.map(({text, style}) => ({...style, text})) : [{...kept[index].none, text:''}]};
+  });
+}
+const clips = {
+  'one line':{markup:'pasted text', lines:['pasted text']},
+  'several lines':{markup:'line one<br>line two<br><br>line four', lines:['line one', 'line two', '', 'line four']},
+  'formatted text':{markup:'<b>bold</b> <i style="color:red">and red</i>', lines:['bold and red']},
+};
+/** At the start, middle and end of the text and of a paragraph, and over selections. */
+function editsOf(paragraphs) {
+  const lengths = paragraphs.map(paragraph => textOf(paragraph).length), size = lengths.reduce((sum, length) => sum + length + 1, -1);
+  const places = new Set([0, 2, lengths[0] - 1, lengths[0], lengths[0] + 1, size - 4, size - 1, size]);
+  if (paragraphs.length > 2) for (const place of [4, 5, 17, 18, 19]) places.add(place);
+  const selections = [...places].filter(place => place >= 0 && place <= size).map(place => [place, place]);
+  if (size) selections.push([0, size], [1, 3], [0, lengths[0]]);
+  if (paragraphs.length > 1) selections.push([2, lengths[0] + 3], [lengths[0], lengths[0] + 1], [0, lengths[0] + 1]);
+  return selections.flatMap(([from, to]) => {
+    const edit = (what, lines, run, start = from, end = to) => ({name:what + ' at ' + from + (to > from ? '-' + to : ''), from, to, run, after:expected(paragraphs, start, end, lines)});
+    // A selection of whole paragraphs, as a triple click makes it: other text replaces their text, and the next paragraph stays apart.
+    const starts = lengths.map((_, index) => lengths.slice(0, index).reduce((sum, length) => sum + length + 1, 0));
+    const last = from < to && starts.includes(from) && starts.includes(to) ? to - 1 : to;
+    // The browser types this. At the start of a line, text looks like what follows.
+    const then = ({after, ...rest}, at) => ({...rest, after:expected(after, at, at, ['n'], true)});
+    const press = key => page => page.keyboard.press(key);
+    const typed = [
+      edit('typing', ['xy'], page => page.keyboard.type('xy'), from, last),
+      then(edit('Enter', ['', ''], async page => { await page.keyboard.press('Enter'); await page.keyboard.type('n'); }, from, last), from + 1),
+      then(edit('Shift+Enter', [softBreak], async page => { await page.keyboard.press('Shift+Enter'); await page.keyboard.type('n'); }, from, last), from + 1),
+      edit('Backspace', [''], press('Backspace'), from < to ? from : Math.max(0, from - 1)),
+      edit('Delete', [''], press('Delete'), from, from < to ? to : Math.min(size, to + 1)),
+      ...Object.entries(clips).map(([clip, {lines}]) => ({...edit('pasting ' + clip, lines, press('Control+v'), from, last), clip})),
+    ];
+    if (from < to) {
+      const removed = expected(paragraphs, from, to, ['']);
+      const lines = paragraphs.map(textOf).join('\n').slice(from, to).split('\n');
+      typed.push(edit('cutting', [''], press('Control+x')),
+        {...edit('cutting and pasting', [''], async page => { await page.keyboard.press('Control+x'); await page.keyboard.press('Control+v'); }), after:expected(removed, from, from, lines), steps:2});
+    }
+    return typed;
+  });
+}
+/** Makes each edit in an object of its own, takes it back and makes it again. Returns the edits that went wrong. */
+async function edited(kind, name, before, cases) {
+  const service = await presentation();
+  const elements = cases.map(({}, index) => {
+    const box = {...shape('box' + index, ''), x:10 + index % 5 * 190, y:5 + Math.floor(index / 5) * 88, w:180, h:84};
+    const text = {...box.text, defaults:{...box.text.defaults, size:6}, insets:[2, 2, 2, 2], paragraphs:before};
+    return kind === 'shape' ? {...box, text} : {id:box.id, type:'table', x:box.x, y:box.y, w:box.w, h:box.h, rotation:0, opacity:1, colWidths:[box.w],
+      borderColor:'#000000', borderWidth:1, rows:[{h:box.h, cells:[{text, fill:null}]}]};
+  });
+  service.set({'slide:one':{...service.value('slide:one'), elements}});
+  const context = await member(service);
+  const page = await context.newPage();
+  await page.goto(address(service.id));
+  const stage = page.getByTestId('slide-host');
+  await stage.locator('[data-eid=box0]').waitFor();
+  const wrong = [];
+  const shows = async () => page.locator('.fp-editing > *').evaluateAll(nodes => nodes.map(node => node.textContent));
+  let copied;
+  for (const [index, {name:edit, from, to, run, clip, after, steps = 1}] of cases.entries()) {
+    const fail = what => wrong.push([kind, name, edit, what].join(', '));
+    // Only a real copy fills the clipboard that Ctrl+V reads.
+    if (clip && clip !== copied) {
+      await page.evaluate(markup => {
+        const source = document.createElement('div');
+        source.id = 'source';
+        source.contentEditable = 'true';
+        source.innerHTML = markup;
+        document.body.append(source);
+        source.focus();
+        getSelection().selectAllChildren(source);
+      }, clips[clip].markup);
+      await page.keyboard.press('Control+c');
+      await page.evaluate(() => document.querySelector('#source').remove());
+    }
+    copied = clip;
+    await stage.locator('[data-eid=box' + index + ']' + (kind === 'table' ? ' td' : '')).click();
+    await page.keyboard.press('Enter');
+    await page.locator('.fp-editing').waitFor({timeout:limit}).catch(() => { throw new Error([kind, name, edit, 'does not start', ...wrong].join(' | ')); });
+    await page.keyboard.press('Control+Home');
+    for (let step = 0; step < from; step++) await page.keyboard.press('ArrowRight');
+    for (let step = from; step < to; step++) await page.keyboard.press('Shift+ArrowRight');
+    const [original, seen] = [before, after].map(paragraphs => paragraphs.map(textOf).map(text => text.replaceAll(softBreak, '')));
+    await run(page);
+    if (await stage.locator('[data-eid]').count() !== cases.length) throw new Error([kind, name, edit, 'made another object', await stage.locator('[data-eid]').last().textContent(), ...wrong].join(' | '));
+    if (JSON.stringify(await shows()) !== JSON.stringify(seen)) fail('shows ' + JSON.stringify(await shows()));
+    for (let step = 0; step < steps; step++) await page.keyboard.press('Control+z');
+    if (JSON.stringify(await shows()) !== JSON.stringify(original)) fail('undone ' + JSON.stringify(await shows()));
+    for (let step = 0; step < steps; step++) await page.keyboard.press('Control+y');
+    if (JSON.stringify(await shows()) !== JSON.stringify(seen)) fail('made again ' + JSON.stringify(await shows()));
+    await page.keyboard.press('Escape');
+  }
+  await page.keyboard.press('Control+s');
+  await eventually(async () => assert.equal(await page.getByTestId('save-state').textContent(), 'Saved'), 'saving', limit);
+  const stored = service.value('slide:one').elements;
+  cases.forEach(({name:edit, after}, index) => {
+    const {paragraphs} = kind === 'shape' ? stored[index].text : stored[index].rows[0].cells[0].text;
+    try { assert.deepEqual(paragraphs, after); } catch { wrong.push([kind, name, edit, 'stored ' + JSON.stringify(paragraphs), 'expected ' + JSON.stringify(after)].join(', ')); }
+  });
+  await context.close();
+  return wrong;
+}
+
 const cases = {
   async 'S1 next, previous, jump, animation steps, a skipped slide and the end'() {
     const {presenter, pair, next, previous} = await show();
@@ -796,6 +925,49 @@ const cases = {
       await eventually(() => assert.deepEqual(stored(), paragraphs), kind + ', ' + way + ', undone', limit);
       await context.close();
     }
+  },
+  async 'S26 every edit of text stores what is expected, in objects and table cells'() {
+    const wrong = [];
+    for (const kind of ['shape', 'table']) for (const [name, before] of Object.entries(texts)) {
+      const cases = editsOf(before);
+      for (let from = 0; from < cases.length; from += 30) wrong.push(...await edited(kind, name, before, cases.slice(from, from + 30)));
+    }
+    if (wrong.length) throw new Error(wrong.length + ' edits | ' + wrong.join(' | '));
+  },
+  async 'S27 a new text box and a caret take text and formatting'() {
+    const service = await presentation();
+    service.set({'slide:one':{...service.value('slide:one'), elements:[]}});
+    const context = await member(service);
+    const page = await context.newPage();
+    await page.goto(address(service.id));
+    const boxes = () => service.value('slide:one').elements.map(({text}) => text.paragraphs);
+    const add = async y => {
+      await page.getByTestId('tool-text').click();
+      const {x, y:top} = await page.getByTestId('slide-host').boundingBox();
+      await page.mouse.click(x + 60, top + y);
+      await page.locator('.fp-editing').waitFor();
+    };
+    await add(40);
+    await page.keyboard.type('Hello');
+    await page.keyboard.press('Escape');
+    await add(120);
+    await page.keyboard.press('Control+b');
+    await page.keyboard.type('Bold');
+    // Other applications get the text with its formatting.
+    await page.evaluate(() => addEventListener('copy', event => { window.copied = ['text/plain', 'text/html'].map(type => event.clipboardData.getData(type)); }));
+    await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.press('Shift+ArrowLeft');
+    await page.keyboard.press('Control+c');
+    const [plain, markup] = await page.evaluate(() => window.copied);
+    assert.equal(plain, 'ld');
+    assert.match(markup, /font-weight:700[^>]*>ld</);
+    await page.keyboard.press('Escape');
+    await add(200);
+    await page.keyboard.type('Item');
+    await page.keyboard.press('Home');
+    await page.getByTestId('bullets').click();
+    await page.keyboard.press('Escape');
+    await eventually(() => assert.deepEqual(boxes(), [[{runs:[{text:'Hello'}]}], [{runs:[{bold:true, text:'Bold'}]}], [{list:'bullet', runs:[{text:'Item'}]}]]), 'the text boxes', limit);
   },
 };
 let failed = 0;

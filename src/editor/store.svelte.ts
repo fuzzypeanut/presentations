@@ -9,7 +9,7 @@ import { createPresentation } from '../model/defaults';
 import { requireSize } from '../model/limits';
 import { History, execute } from '../model/history';
 import { containerElements, expandGroups, findElement, setGeometry, setText, setTextBodyProps, type Recipe } from '../model/commands';
-import { applyRunStyle, commonStyle, domToTextPos, fullRange, isCollapsed, orderRange, replaceText, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
+import { applyRunStyle, caretAtEnd, commonStyle, domToTextPos, fullRange, isCollapsed, orderRange, paraText, replaceText, setTextHtml, textBodyToHtml, textPosToDom, wordRange, type TextRange } from '../model/text';
 import type { EditingState } from '../render/types';
 import { computeFitScale, measureTextHeight } from './measure';
 import { trackCommand } from './perf';
@@ -452,19 +452,12 @@ class EditorState {
     setTextHtml(root, textBodyToHtml(body, { theme: this.doc.theme }));
     const sel = window.getSelection();
     if (!sel) return;
-    const r = document.createRange();
     if (range) {
       const o = orderRange(range);
       const s = textPosToDom(root, o.start);
       const e = textPosToDom(root, o.end);
-      r.setStart(s.node, s.offset);
-      r.setEnd(e.node, e.offset);
-    } else {
-      r.selectNodeContents(root);
-      r.collapse(false);
-    }
-    sel.removeAllRanges();
-    sel.addRange(r);
+      sel.setBaseAndExtent(s.node, s.offset, e.node, e.offset);
+    } else caretAtEnd(root, sel);
     root.focus({ preventScroll: true });
     this.updateTextRange();
   }
@@ -479,7 +472,7 @@ class EditorState {
     if (range && isCollapsed(range)) {
       const w = wordRange(body, range.start);
       if (w) range = w;
-      else {
+      else if (paraText(body.paragraphs[range.start.p])) {
         const simple = Object.keys(patch).length === 1 && ['bold', 'italic', 'underline', 'strike'].includes(Object.keys(patch)[0]);
         if (simple) document.execCommand(Object.keys(patch)[0] === 'strike' ? 'strikeThrough' : Object.keys(patch)[0], false);
         return true;

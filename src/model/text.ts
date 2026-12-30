@@ -79,14 +79,22 @@ export function isCollapsed(r: TextRange): boolean {
   return r.start.p === r.end.p && r.start.o === r.end.o;
 }
 
-/** Puts lines of text in place of a range. They get the style of the first character that they replace. */
+/** The content of a range. */
+export function sliceText(paragraphs: Paragraph[], range: TextRange): Paragraph[] {
+  const { start, end } = orderRange(range);
+  const last = end.p - start.p;
+  const head = replaceText(paragraphs.slice(start.p, end.p + 1), { start: { p: last, o: end.o }, end: { p: last, o: Infinity } }, ['']);
+  return replaceText(head.paragraphs, { start: { p: 0, o: 0 }, end: { p: 0, o: start.o } }, ['']).paragraphs;
+}
+
+/** Puts lines of text in place of a range. They get the style of the first character that they replace, or of the one before. */
 export function replaceText(paragraphs: Paragraph[], range: TextRange, lines: string[]): { paragraphs: Paragraph[]; caret: TextPos } {
   const { start, end } = orderRange(range);
   const first = paragraphs[start.p];
   const before = first.runs.map((r) => ({ ...r }));
   const after = paragraphs[end.p].runs.map((r) => ({ ...r }));
   const at = splitAt(before, start.o);
-  const style = before[at] ?? before[at - 1];
+  const style = isCollapsed(range) ? before[at - 1] ?? before[at] : before[at] ?? before[at - 1];
   before.splice(at);
   after.splice(0, splitAt(after, end.o));
   const last = lines.length - 1;
@@ -418,6 +426,12 @@ export function domToTextPos(root: HTMLElement, node: Node, offset: number): Tex
     return { p: pi, o: before + inside };
   }
   return { p: pi, o: pos };
+}
+
+/** Firefox types outside the paragraph when the caret is only at the end of the editor. */
+export function caretAtEnd(root: HTMLElement, sel: Selection) {
+  const { node, offset } = textPosToDom(root, { p: Infinity, o: Infinity });
+  sel.collapse(node, offset);
 }
 
 export function textPosToDom(root: HTMLElement, pos: TextPos): { node: Node; offset: number } {
