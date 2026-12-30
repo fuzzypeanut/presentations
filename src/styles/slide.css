@@ -139,7 +139,7 @@
   inset: 0;
   overflow: hidden;
 }
-.fp-img img {
+.fp-picture {
   position: absolute;
   max-width: none;
   user-select: none;
@@ -150,6 +150,10 @@
   position: absolute;
   inset: 0;
   background: repeating-linear-gradient(45deg, #e8eaed 0 10px, #f1f3f4 10px 20px);
+}
+/* A background that cannot be shown leaves the colour. */
+.fp-slide-inner > .fp-img-missing {
+  background: none;
 }
 .fp-unknown {
   position: absolute;

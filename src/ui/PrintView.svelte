@@ -37,6 +37,7 @@
   async function waitForImages() {
     const imgs = [...document.querySelectorAll<HTMLImageElement>('.print-root img')];
     await Promise.all(imgs.map((i) => (i.complete ? null : new Promise((r) => { i.onload = i.onerror = r; }))));
+    while (document.querySelector('.print-root canvas:not([data-ready])')) await new Promise((r) => setTimeout(r, 50));
     await document.fonts?.ready;
   }
 
@@ -66,12 +67,12 @@
       {#if withNotes}
         <div class="print-page notes-page">
           <div class="num">Slide {ed.doc.slides.indexOf(s) + 1}</div>
-          <div class="slide-box"><SlideView doc={ed.doc} slide={s} width={720} /></div>
+          <div class="slide-box"><SlideView doc={ed.doc} slide={s} width={720} density={2} /></div>
           <div class="notes">{s.notes}</div>
         </div>
       {:else}
         <div class="print-page" style="width:{W}px;height:{H}px">
-          <SlideView doc={ed.doc} slide={s} width={W} />
+          <SlideView doc={ed.doc} slide={s} width={W} density={2} />
         </div>
       {/if}
     {/each}

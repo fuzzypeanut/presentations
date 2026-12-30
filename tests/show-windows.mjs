@@ -3,13 +3,16 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
-import {crc32} from 'node:zlib';
-import {chromium} from 'playwright-core';
+import {crc32, deflateSync} from 'node:zlib';
+import {chromium, firefox} from 'playwright-core';
 
 const limit = 5000; // the platform's revocation limit, PRD 0002
 const origin = 'https://fixture.test';
 const plugin = 'org.fuzzypeanut.presentations';
-const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM, args:['--no-sandbox']});
+// The Shell's own policy, from the platform.
+const policy = /SHELL_CSP: &str =\s*"([^"]+)"/.exec(await readFile('/gateway/browser.rs', 'utf8'))[1];
+const browser = process.env.FP_TEST_BROWSER === 'firefox' ? await firefox.launch()
+  : await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM, args:['--no-sandbox']});
 const refusal = status => ({refused:status});
 
 /** The service's presentation. It lives outside the pages, as the real one does. */
@@ -54,7 +57,7 @@ class Service {
 
 // The simulated workspace mounts the application for the address of the window, as the Shell does. `enter` is a member's
 // navigation inside the workspace, which does not load the page again. Other applications are empty pages.
-const shell = `<main></main><script type="module">
+const shell = `
   import {mount} from '/main.js';
   // Before the Shell reloads the page it stops the application's requests and then closes it.
   let stop;
@@ -83,13 +86,17 @@ const shell = `<main></main><script type="module">
     await open();
   };
   await open();
-</script>`;
+`;
 
 async function member(service) {
   const context = await browser.newContext({viewport:{width:1280, height:800}, reducedMotion:'reduce'});
-  await context.route(origin + '/**', route => route.request().url().endsWith('/main.js')
-    ? route.fulfill({path:'/dist/main.js', contentType:'text/javascript'})
-    : route.fulfill({contentType:'text/html', body:shell}));
+  await context.route(origin + '/**', route => {
+    const url = route.request().url();
+    if (url.endsWith('/main.js')) return route.fulfill({path:'/dist/main.js', contentType:'text/javascript'});
+    if (url.endsWith('/shell.js')) return route.fulfill({contentType:'text/javascript', body:shell});
+    return route.fulfill({contentType:'text/html', body:'<main></main><script type="module" src="/shell.js"></script>',
+      headers:{'content-security-policy':policy}});
+  });
   await context.exposeFunction('service', (path, method, body) => service.answer(path, method, body));
   // Records every synchronization message that this window sends or receives.
   await context.addInitScript(() => {
@@ -130,6 +137,43 @@ function lossyFile() {
   end.writeUInt32LE(directory.length, 12);
   end.writeUInt32LE(local.length, 16);
   return {name:'report.odp', mimeType:'application/vnd.oasis.opendocument.presentation', buffer:Buffer.concat([local, directory, end])};
+}
+/** Red on the left, green at the top right, transparent at the bottom right. */
+function picture(width, height) {
+  const rows = Buffer.alloc((width * 4 + 1) * height);
+  for (let y = 0; y < height; y++) for (let x = 0; x < width; x++) {
+    rows.set(x < width / 2 ? [230, 20, 40, 255] : y < height / 2 ? [10, 200, 60, 255] : [0, 0, 0, 0], y * (width * 4 + 1) + 1 + x * 4);
+  }
+  const chunk = (type, data) => {
+    const body = Buffer.concat([Buffer.from(type), data]), ends = Buffer.alloc(8);
+    ends.writeUInt32BE(data.length, 0);
+    ends.writeUInt32BE(crc32(body), 4);
+    return Buffer.concat([ends.subarray(0, 4), body, ends.subarray(4)]);
+  };
+  const header = Buffer.alloc(13);
+  header.writeUInt32BE(width, 0);
+  header.writeUInt32BE(height, 4);
+  header.set([8, 6], 8);
+  return Buffer.concat([Buffer.from('\x89PNG\r\n\x1a\n', 'latin1'), chunk('IHDR', header), chunk('IDAT', deflateSync(rows)), chunk('IEND', Buffer.alloc(0))]);
+}
+/** The percentage of red and of green in what the browser shows of an element, measured on a page without the policy. */
+async function shown(locator) {
+  const image = (await locator.first().screenshot()).toString('base64');
+  const page = await (await browser.newContext()).newPage();
+  try {
+    return await page.evaluate(async image => {
+      const bitmap = await createImageBitmap(new Blob([Uint8Array.from(atob(image), c => c.charCodeAt(0))], {type:'image/png'}));
+      const context = new OffscreenCanvas(bitmap.width, bitmap.height).getContext('2d');
+      context.drawImage(bitmap, 0, 0);
+      const {data} = context.getImageData(0, 0, bitmap.width, bitmap.height);
+      let red = 0, green = 0;
+      for (let i = 0; i < data.length; i += 4) {
+        if (data[i] > 200 && data[i + 1] < 60) red++;
+        if (data[i] < 50 && data[i + 1] > 170) green++;
+      }
+      return {red:Math.round(red * 400 / data.length), green:Math.round(green * 400 / data.length)};
+    }, image);
+  } finally { await page.context().close(); }
 }
 const address = id => `${origin}/apps/example/${plugin}/presentation/${id}`;
 const shape = (id, text) => ({id, x:100, y:100, w:300, h:80, rotation:0, opacity:1, type:'shape', shape:'rect', fill:'#1a73e8',
@@ -579,6 +623,83 @@ const cases = {
     // A member who leaves without closing the report does not get it in another presentation.
     await load();
     await again();
+  },
+  async 'S23 pictures are shown under the policy of the Shell, everywhere, and a damaged one has a placeholder'() {
+    const service = await presentation();
+    const asset = (id, bytes) => ({['asset:' + id]:{id, mime:'image/png', w:300, h:100, name:id, chunks:1},
+      ['chunk:' + id + ':0']:'data:image/png;base64,' + bytes.toString('base64')});
+    const image = (id, assetId, y, more) => ({id, assetId, type:'image', x:100, y, w:300, h:100, rotation:0, opacity:1, crop:{l:0, t:0, r:0, b:0},
+      flipH:false, flipV:false, lockAspect:true, stroke:{color:null, width:1, dash:'solid'}, ...more});
+    const file = picture(300, 100);
+    service.set({...asset('good', file), ...asset('damaged', file.subarray(0, 40)),
+      meta:{...service.value('meta'), assetIds:['good', 'damaged']},
+      'slide:one':{...service.value('slide:one'), elements:[image('plain', 'good', 20), image('cropped', 'good', 140, {crop:{l:0.5, t:0, r:0, b:0.5}}),
+        image('turned', 'good', 260, {flipH:true, opacity:0.99}), image('broken', 'damaged', 400)]},
+      'slide:two':{...service.value('slide:two'), elements:[], animations:[], background:{color:'#ffffff', image:'good', fit:'stretch'}}});
+    const context = await member(service);
+    const page = await context.newPage();
+    await page.addInitScript(() => {
+      window.refused = [];
+      document.addEventListener('securitypolicyviolation', event => { if (event.violatedDirective !== 'style-src-attr') window.refused.push(event.violatedDirective); });
+    });
+    const seen = (locator, red, green, what) => eventually(async () => {
+      const found = await shown(locator);
+      assert.ok(Math.abs(found.red - red) <= 8 && Math.abs(found.green - green) <= 8, JSON.stringify(found));
+    }, what, 10000);
+    await page.goto(address(service.id));
+    const stage = page.getByTestId('slide-host');
+    const element = id => stage.locator('[data-eid="' + id + '"]');
+    await seen(element('plain'), 50, 25, 'a picture with a transparent part');
+    await seen(element('cropped'), 0, 100, 'the cropped part');
+    await seen(element('turned'), 50, 25, 'a mirrored picture');
+    assert.equal(await stage.getByRole('img', {name:'good', exact:true}).count(), 3);
+    await eventually(async () => assert.match(await element('broken').getByRole('img', {name:'damaged'}).evaluate(node => getComputedStyle(node).backgroundImage), /gradient/), 'the placeholder');
+    await seen(page.getByTestId('thumb').nth(1).locator('.fp-slide'), 50, 25, 'a background in the slide list');
+    // Another picture, from a file and from the clipboard. A simulated paste has no files in Firefox.
+    await page.getByRole('option', {name:'Slide 5', exact:true}).click();
+    const chooser = page.waitForEvent('filechooser');
+    await page.getByTestId('menu-insert').click();
+    await page.getByRole('menuitem', {name:'Image'}).hover();
+    await page.getByRole('menuitem', {name:'Upload from computer'}).click();
+    await (await chooser).setFiles({name:'new.png', mimeType:'image/png', buffer:picture(240, 80)});
+    const added = stage.locator('[data-type=image]');
+    await seen(added, 50, 25, 'an inserted picture');
+    const pastes = browser.browserType() === chromium;
+    if (pastes) await page.getByTestId('canvas').evaluate((canvas, bytes) => {
+      const data = new DataTransfer();
+      data.items.add(new File([Uint8Array.from(atob(bytes), c => c.charCodeAt(0))], 'pasted.png', {type:'image/png'}));
+      canvas.focus();
+      canvas.dispatchEvent(new ClipboardEvent('paste', {clipboardData:data, bubbles:true, cancelable:true}));
+    }, picture(150, 50).toString('base64'));
+    await eventually(async () => assert.equal(await added.count(), pastes ? 2 : 1), 'a pasted picture');
+    await eventually(() => {
+      const sizes = service.value('slide:five').elements.filter(element => element.type === 'image').map(({w, h}) => Math.round(w / h * 100));
+      assert.deepEqual(sizes, pastes ? [300, 300] : [300]);
+    }, 'the stored pictures keep their proportions', limit);
+    await page.getByTestId('crop').click();
+    await page.locator('.crop-ghost canvas[data-ready]:not(.fp-img-missing)').waitFor({timeout:limit});
+    await page.keyboard.press('Escape');
+    for (const [format, count] of [['pdf', /\/Subtype \/Image/g], ['pptx', /ppt\/media\/[\w.]+/g], ['odp', /Pictures\/[\w.]+/g]]) {
+      const download = page.waitForEvent('download');
+      await page.getByTestId('menu-file').click();
+      await page.getByTestId('menu-download').hover();
+      await page.getByTestId('download-' + format).click();
+      const text = await readFile(await (await download).path(), 'latin1');
+      if (format === 'pdf') assert.match(text, /\/SMask /, 'the transparent part of a picture in the PDF');
+      assert.ok((text.match(count) ?? []).length >= (pastes ? 3 : 2), format + ' has ' + (text.match(count) ?? []).length + ' pictures');
+      // Some exports show a report.
+      await page.waitForTimeout(500);
+      if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
+      await page.getByRole('dialog').waitFor({state:'detached'});
+    }
+    await page.getByRole('option', {name:'Slide 1', exact:true}).click();
+    await present(page);
+    const audience = await openAudience(page);
+    for (const view of [page, audience]) await seen(view.locator('[data-testid=show-slide] [data-eid=plain]'), 50, 25, 'a picture in the show');
+    await seen(page.getByTestId('presenter-next-preview').locator('.fp-slide'), 50, 25, 'the next slide');
+    await page.getByTestId('presenter-next').click();
+    await seen(audience.getByTestId('show-slide'), 50, 25, 'a background in the show');
+    assert.deepEqual(await page.evaluate(() => window.refused), []);
   },
 };
 let failed = 0;

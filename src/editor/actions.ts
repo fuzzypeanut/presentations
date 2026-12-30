@@ -11,6 +11,7 @@ import { adapters, blobToDataUrl } from '../adapters/local';
 import { deserialize, inspect, pruneAssets, serialize } from '../model/serialize';
 import { transient } from '../native/availability';
 import { FORMATS, formatForFile } from '../io/formats';
+import { withPicture } from '../render/picture';
 import type { FidelityIssue } from '../adapters/interfaces';
 
 /* ------------------------------------------------------------- helpers */
@@ -176,12 +177,11 @@ export function insertChart(kind: ChartKind) {
   addAndSelect('Insert chart', [ch]);
 }
 
-export function imageSize(src: string): Promise<{ w: number; h: number }> {
-  return new Promise((resolve) => {
-    const img = new Image();
-    img.onload = () => resolve({ w: img.naturalWidth || 400, h: img.naturalHeight || 300 });
-    img.onerror = () => resolve({ w: 400, h: 300 });
-    img.src = src;
+function imageSize(src: string): Promise<{ w: number; h: number }> {
+  return new Promise((resolve, reject) => {
+    withPicture(src, 1, (picture) => (picture
+      ? resolve({ w: picture.width, h: picture.height })
+      : reject(new Error('This image is damaged or too large to be shown.'))));
   });
 }
 

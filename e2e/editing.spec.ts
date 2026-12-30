@@ -405,7 +405,7 @@ test.describe('object editing', () => {
 
   test('image insert, crop and aspect lock', async ({ app }) => {
     await blankSlide(app);
-    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEUlEQVR42mP8z8Dwn4EIwDiqEAAZ5gP9jVE7HgAAAABJRU5ErkJggg==', 'base64');
+    const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAQAAAACCAYAAAB/qH1jAAAAEklEQVR4nGN4JqLxHxkzoAsAACA9EQmUCCpYAAAAAElFTkSuQmCC', 'base64');
     const chooser = app.waitForEvent('filechooser');
     await menu(app, 'insert', 'Image', 'Upload from computer');
     await (await chooser).setFiles({ name: 'pic.png', mimeType: 'image/png', buffer: png });
