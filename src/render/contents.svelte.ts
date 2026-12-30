@@ -1,7 +1,7 @@
 /** What the applications behind inserted content (PRD 0101) offer this member now, for everything that draws slides. */
 import { contentHost, ContentSources, isContent as isAnswer, readingText, type ContentContext, type ContentHost, type Reading } from '../../../sdk-typescript/src/content-sources';
 import type { ContentPicture } from '../../../sdk-typescript/src/content';
-import { pictureAsset, type Shown } from '../model/content';
+import { contentOrigin, fitTable, innerHeight, pictureAsset, type Shown } from '../model/content';
 import type { Asset, ContentElement } from '../model/types';
 
 /** A presentation from elsewhere can hold any number of live elements. Only so many different ones are read. */
@@ -65,4 +65,17 @@ function asset(picture: ContentPicture): Asset {
 export function liveContent(e: ContentElement, reading: Reading): Shown | string {
   if (!isAnswer(reading)) return readingText(e.source, reading);
   return reading.kind === 'table' ? { table: reading.table } : { asset: asset(reading.picture), scale: reading.picture.scale };
+}
+
+/** What is known of an element: the reading of live content, its table as it is drawn, a warning, and where it is from. */
+export function describeContent(e: ContentElement) {
+  const reading = e.live ? contents.reading(e) : undefined;
+  const from = !e.live ? { name: e.title!, takenAt: e.takenAt!, outdated: e.outdated } : reading && isAnswer(reading) ? reading : undefined;
+  const table = reading ? (isAnswer(reading) && reading.kind === 'table' ? reading.table : undefined) : e.table ?? undefined;
+  const fit = table && fitTable(table, e.w, innerHeight(e));
+  return {
+    reading, table, fit, title: from?.name ?? null,
+    warning: [fit && !fit.whole ? 'Not all rows fit here.' : '', !e.live && contents.available(e) === false ? 'The source is not available.' : ''].filter(Boolean).join(' '),
+    origin: from ? contentOrigin(e, from) : undefined,
+  };
 }

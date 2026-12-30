@@ -3,7 +3,7 @@ import { tick } from 'svelte';
 import { contentInterface, contentMajor, type Content, type ContentProvider } from '../../../sdk-typescript/src/content';
 import { isContent as isAnswer, problemText } from '../../../sdk-typescript/src/content-sources';
 import * as C from '../model/commands';
-import { fixedCopy, isContent, newSize } from '../model/content';
+import { contentOrigin, fixedCopy, isContent, newSize } from '../model/content';
 import type { ContentElement } from '../model/types';
 import { uid } from '../model/util';
 import { contents } from '../render/contents.svelte';
@@ -54,7 +54,7 @@ export async function insertFrom(provider: ContentProvider) {
   if (ed.doc.id !== id) return;
   if (!isAnswer(content)) return stop('Nothing was inserted. ' + problemText(content));
   const { fields, asset } = fixedCopy(content, uid('asset'));
-  const size = newSize(asset ? { asset, scale: fields.picture!.scale } : { table: fields.table! }, ed.doc.size);
+  const size = newSize(asset ? { asset, scale: fields.picture!.scale } : { table: fields.table! }, ed.doc.size, contentOrigin({ live: choice.live, source: provider.name }, content));
   if (!size) return stop('Nothing was inserted. This table is too large to be read on a slide. Choose fewer cells.');
   ask({
     mode: 'insert', source: provider.name, content, live: choice.live, alt: content.alt,

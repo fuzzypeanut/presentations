@@ -13,7 +13,7 @@ async function open(page: Page) {
     route.fulfill({ body: readFileSync(join(process.cwd(), 'dist/index.html')), contentType: 'text/html', headers: { 'content-security-policy': POLICY } }));
   await openApp(page);
   await ed(page, (e) => e.exec('test', (d: any) => { d.slides.find((s: any) => s.id === e.currentSlideId).elements = []; }));
-  await page.evaluate(() => {
+  await page.evaluate(async () => {
     const canvas = document.createElement('canvas');
     canvas.width = 400;
     canvas.height = 200;
@@ -33,21 +33,23 @@ async function open(page: Page) {
       signal: new AbortController().signal,
       services: { providers: async () => [], request: async () => ({}) },
       content: {
-        pick: async (id: string) => ({ reference: id.endsWith('other') ? 'hostile' : state.choice, name: 'x', live: true }),
+        pick: async (id: string) => ({ reference: id.endsWith('records') ? 'hostile' : state.choice, name: 'x', live: true }),
         open: async (_: string, reference: string) => { state.opened.push(reference); return true; },
       },
     };
     const contents = (window as any).__fpContents;
     contents.configureContents(context_);
     Object.assign(contents.contents.host, {
-      providers: async () => [provider('org.example.figures', 'Figures'), provider('org.example.other', 'Other')],
+      providers: async () => [provider('org.example.figures', 'Figures'), provider('org.example.records', 'Records')],
       read: async (_: string, reference: string) => {
         await state.slow;
         if (!state.access) throw new Error('no');
         return answers[reference]();
       },
     });
-    return contents.contents.find();
+    // The first call can join the search that began without the providers.
+    await contents.contents.find();
+    await contents.contents.find();
   });
 }
 
@@ -114,17 +116,16 @@ test.describe('content of other applications', () => {
     expect(await elements(app)).toMatchObject([{ live: false, title: 'Budget' }]);
   });
 
-  test('a picture is drawn under the policy of the Shell, and markup of a provider is only text', async ({ app }) => {
+  test('a picture has its description, and markup of a provider is only text', async ({ app }) => {
     await open(app);
     await insert(app, 'picture');
     await apply(app);
-    const canvas = content(app).locator('canvas');
-    await expect(canvas).toHaveAttribute('data-ready', 'true');
-    expect(await canvas.evaluate((one: HTMLCanvasElement) => [...one.getContext('2d')!.getImageData(one.width / 2, one.height / 2, 1, 1).data])).toEqual([255, 0, 0, 255]);
-    await insert(app, '', 'Other');
+    // The application in the workspace draws it on a canvas: tests/settings-browser.mjs.
+    await expect(content(app).getByRole('img')).toHaveAccessibleName('About Chart');
+    await insert(app, '', 'Records');
     await apply(app);
     await expect(content(app).getByRole('cell')).toHaveText('<script>alert(1)</script><a href="https://example.org">x</a>');
-    await expect(content(app).locator('script, a, img')).toHaveCount(0);
+    await expect(content(app).getByRole('table').locator('script, a, img')).toHaveCount(0);
   });
 
   test('copy and paste keep the element, and other programs get a table', async ({ app }) => {
@@ -132,13 +133,10 @@ test.describe('content of other applications', () => {
     await insert(app);
     await apply(app);
     await expect(content(app)).toHaveCount(1);
-    const html = await app.evaluate(() => {
-      const data = new DataTransfer();
-      document.activeElement!.dispatchEvent(new ClipboardEvent('copy', { clipboardData: data, bubbles: true, cancelable: true }));
-      return data.getData('text/html');
-    });
-    expect(html).toBe('<table><tr><th>Item</th><th style="text-align:right">Price</th></tr><tr><td>Rent</td><td style="text-align:right">5</td></tr></table>');
+    // Firefox gives events that a script makes no clipboard, so this reads what the real event has at its end.
+    await app.evaluate(() => window.addEventListener('copy', (event) => { (window as any).copied = event.clipboardData!.getData('text/html'); }));
     await app.keyboard.press('Control+c');
+    expect(await app.evaluate(() => (window as any).copied)).toBe('<table><tr><th>Item</th><th style="text-align:right">Price</th></tr><tr><td>Rent</td><td style="text-align:right">5</td></tr></table>');
     await app.keyboard.press('Control+v');
     await expect(content(app)).toHaveCount(2);
     const [first, second] = await elements(app);
@@ -205,6 +203,7 @@ test.describe('content of other applications', () => {
     await open(app);
     await insert(app);
     await apply(app);
+    await app.getByTestId('toggle-panel').click();
     await app.getByRole('button', { name: 'Open in Figures' }).click();
     await expect.poll(() => app.evaluate(() => (window as any).provider.opened)).toEqual(['small']);
   });

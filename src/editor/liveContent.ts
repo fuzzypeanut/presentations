@@ -26,25 +26,26 @@ export const confirmLiveContent = () =>
 
 /** After this time the member is asked whether to go on without the rest. */
 const LONGEST_WAIT = 20_000;
-let busy = false;
+/** The wait that counts. One whose dialog is closed ends by itself and stands in nobody's way. */
+let waiting: { shown: boolean } | undefined;
 
 /**
  * Waits before a print or a file until all live content is read. The member sees that, and can cancel or go on without the
  * rest. The caller ends with contents.leave(). False when nothing may be made.
  */
 export async function liveContentReady(what: 'print' | 'file'): Promise<boolean> {
-  if (busy) return false;
   const loading = () => liveContents(ed.doc).filter((e) => contents.reading(e) === 'LOADING');
   const { id } = ed.doc;
   const { round } = contents;
   const started = Date.now();
   const mine = () => ed.dialog?.kind === 'contentWait';
-  let shown = false;
-  busy = true;
+  if (waiting && (!waiting.shown || mine())) return false;
+  const own: { shown: boolean } = { shown: false };
+  waiting = own;
   try {
     for (;;) {
       const rest = loading();
-      const data = shown ? ed.dialog!.data : undefined;
+      const data = own.shown ? ed.dialog!.data : undefined;
       // Once it took too long, only the member decides. Nothing is printed after they have turned to something else.
       if (!rest.length && !data?.late) return true;
       if (data?.goOn) {
@@ -57,14 +58,16 @@ export async function liveContentReady(what: 'print' | 'file'): Promise<boolean>
         data.late ||= time > LONGEST_WAIT;
       } else if (time > 500 && !ed.dialog) {
         ed.dialog = { kind: 'contentWait', data: { what, all: liveContents(ed.doc).length, rest: rest.length, late: false, goOn: false } };
-        shown = true;
+        own.shown = true;
       }
       await new Promise((resolve) => setTimeout(resolve, 100));
-      if (ed.doc.id !== id || contents.round !== round || (shown && !mine())) return false;
+      if (waiting !== own || ed.doc.id !== id || contents.round !== round || (own.shown && !mine())) return false;
     }
   } finally {
-    busy = false;
-    if (shown && mine()) ed.dialog = null;
+    if (waiting === own) {
+      waiting = undefined;
+      if (own.shown && mine()) ed.dialog = null;
+    }
   }
 }
 

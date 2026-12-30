@@ -216,6 +216,28 @@ async function printing() {
   assert.deepEqual(await page.evaluate(() => window.refused), []);
   console.log('PASS slides and notes are printed at their size under the policy of the Shell, and nothing stays behind');
 }
+// A picture of another application, in the module that the Shell mounts and under its policy.
+async function insertedPicture() {
+  const page = await open();
+  await openEditor(page);
+  await page.evaluate(() => {
+    const canvas = Object.assign(document.createElement('canvas'), {width:400, height:200}), context = canvas.getContext('2d');
+    context.fillStyle = '#ff0000';
+    context.fillRect(0, 0, 400, 200);
+    const {parts} = window.deck, meta = parts.find(part => part.key === 'meta').body;
+    meta.assetIds = ['chart'];
+    parts.find(part => part.key === 'slide:' + meta.slideIds[0]).body.elements = [{id:'one', type:'content', x:100, y:100, w:300, h:166, rotation:0, opacity:1,
+      interface:'fp.content.provider', major:1, provider:'org.example.figures', source:'Figures', reference:'a-1', live:false, alt:'Costs as bars',
+      title:'Chart', takenAt:'2026-12-30T10:00:00.000Z', outdated:false, table:null, picture:{assetId:'chart', scale:2}}];
+    parts.push({key:'asset:chart', body:{id:'chart', mime:'image/png', w:400, h:200, chunks:1}}, {key:'chunk:chart:0', body:canvas.toDataURL('image/png')});
+  });
+  await openEditor(page);
+  const picture = page.getByTestId('slide-host').getByRole('group', {name:'Picture from Figures: Chart'}).locator('canvas[data-ready=true]');
+  await picture.waitFor();
+  assert.deepEqual(await picture.evaluate(one => [...one.getContext('2d').getImageData(one.width / 2, one.height / 2, 1, 1).data]), [255, 0, 0, 255]);
+  await page.context().close();
+  console.log('PASS a picture of another application is drawn under the policy of the Shell');
+}
 async function command(page, ...labels) {
   await page.getByTestId('menu-view').click();
   for (const label of labels) await page.getByRole('menuitem', {name:label}).last().click();
@@ -301,6 +323,7 @@ try {
   await second.evaluate(() => { window.role = undefined; });
   console.log('PASS only the owner and editors get the revision history');
   await printing();
+  await insertedPicture();
   await draftOnClose(second);
   await editDuringRestore(second);
   await openEditor(second, true);

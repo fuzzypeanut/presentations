@@ -15,6 +15,7 @@
   import Icon from './Icon.svelte';
   import { orderItems } from '../editor/menus';
   import { contentItems } from '../editor/contents';
+  import { describeContent } from '../render/contents.svelte';
 
   const sel = $derived(ed.selected);
   const one = $derived(sel.length === 1 ? sel[0] : null);
@@ -327,9 +328,13 @@
         {/if}
 
         {#if one?.type === 'content'}
+          {@const { origin, warning, fit } = describeContent(one)}
           <section>
             <h3>Inserted content</h3>
             <p class="muted small">{one.live ? 'Live content' : 'A fixed copy'} from {one.source}. {one.alt}</p>
+            {#if origin}<p class="muted small">{origin}</p>{/if}
+            {#if warning}<p class="small">{warning}</p>{/if}
+            {#if fit && fit.font < 10}<p class="small">The text of this table is {fit.font} points. Make the object larger so that people can read it.</p>{/if}
             <div class="row wrap">
               {#each contentItems(one) as item (item.label)}<button class="btn small" disabled={item.disabled} onclick={item.action}>{item.label}</button>{/each}
             </div>

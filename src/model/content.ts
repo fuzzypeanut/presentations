@@ -7,6 +7,7 @@ import {
   contentInterface, contentLabel, contentLimits, contentMajor, contentReference, contentTable,
   type Content, type ContentCell, type ContentTable,
 } from '../../../sdk-typescript/src/content';
+import { asOf } from '../../../sdk-typescript/src/content-sources';
 import type { Asset, ContentElement, Presentation, SlideElement } from './types';
 import { escapeHtml } from './util';
 
@@ -115,6 +116,8 @@ export interface Fit {
 export const CELL_INSETS: [number, number, number, number] = [2, 5, 2, 5];
 /** A little more than the average letter, so that the text rather has too much room than too little. */
 const LETTER = 0.6, LINE = 1.2, PX = 96 / 72;
+/** The width of a letter in the line under the content, which has 10 pixels. */
+const NOTE_LETTER = 6;
 
 const fits = new WeakMap<ContentTable, Map<string, Fit>>();
 /**
@@ -160,13 +163,18 @@ export function fitTable(table: ContentTable, w: number, h: number, most = MAX_F
 /** The place of the content in its element, above the note. */
 export const innerHeight = (e: ContentElement) => Math.max(1, e.h - NOTE_HEIGHT);
 
-/** The size for a new element on a slide, or null for a table that nobody could read there. */
-export function newSize(shown: Shown, slide: { w: number; h: number }): { w: number; h: number } | null {
+/** The line under the content. The time comes before the name, which can be long. */
+export const contentOrigin = ({ live, source }: { live: boolean; source: string }, from: { name: string; takenAt: string; outdated: boolean }) =>
+  `${live ? 'Live from ' : ''}${source}, ${asOf(from)}: ${from.name}`;
+
+/** The size for a new element on a slide, with room for the line under it, or null for a table that nobody could read there. */
+export function newSize(shown: Shown, slide: { w: number; h: number }, origin: string): { w: number; h: number } | null {
   const [mostW, mostH] = [slide.w * 0.9, slide.h * 0.85 - NOTE_HEIGHT];
+  const least = Math.min(mostW, 420, origin.length * NOTE_LETTER);
   if ('asset' in shown) {
     const [w, h] = [shown.asset.w / shown.scale, shown.asset.h / shown.scale];
     const fit = Math.min(1, mostW / w, mostH / h);
-    return { w: Math.max(24, w * fit), h: Math.max(8, h * fit) + NOTE_HEIGHT };
+    return { w: Math.max(least, w * fit), h: Math.max(8, h * fit) + NOTE_HEIGHT };
   }
   const { table } = shown;
   const letters = placedCells(table).reduce((widths, { cell, column }) => {
@@ -175,7 +183,7 @@ export function newSize(shown: Shown, slide: { w: number; h: number }): { w: num
   }, new Array<number>(table.columns).fill(4));
   // 14 points, as in the tables of Presentations.
   const wanted = letters.reduce((a, b) => a + b, 0) * 14 * PX * LETTER + table.columns * (CELL_INSETS[1] + CELL_INSETS[3]);
-  const w = Math.min(mostW, Math.max(160, wanted));
+  const w = Math.min(mostW, Math.max(160, least, wanted));
   const fit = fitTable(table, w, mostH, 14);
   return fit.whole ? { w, h: Math.ceil(fit.rows.reduce((a, b) => a + b, 0)) + NOTE_HEIGHT + 1 } : null;
 }

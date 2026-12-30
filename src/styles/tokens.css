@@ -89,6 +89,7 @@
   --c-accent-hover: #aecbfa;
   --c-on-accent: #202124;
   --c-select: #8ab4f8;
+  --c-danger: #f28b82;
   --c-scrim: rgba(0, 0, 0, 0.7);
   --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.6), 0 1px 3px 1px rgba(0, 0, 0, 0.3);
   --shadow-2: 0 2px 6px 2px rgba(0, 0, 0, 0.4), 0 1px 2px rgba(0, 0, 0, 0.6);

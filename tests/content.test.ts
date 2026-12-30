@@ -209,6 +209,12 @@ it('draws texts of a provider as text, with header cells and a name', async () =
   expect(html).toContain('role="group" aria-label="Table from Sheets: Costs, A1:B2" aria-busy="false"');
   expect(html).toMatch(/<th scope="col" colspan="2"[^>]*>Costs &lt;b(>|&gt;)/);
   expect(html).toMatch(/<th scope="row"/);
+  expect(html).toMatch(/<span>Sheets, as of [^<]*2026[^<]*: Costs, A1:B2<\/span>/);
+  // The warning comes first, because a small object has no room for more.
+  const small = draw({ ...fixed(), w: 60, h: 36 });
+  expect(small.indexOf('Not all rows fit here.')).toBeGreaterThan(0);
+  expect(small.indexOf('Not all rows fit here.')).toBeLessThan(small.indexOf('Sheets, as of'));
+  expect(html).not.toContain('Not all rows');
   expect(html).not.toContain('<b>');
   read.mockResolvedValue(answer('Secret'));
   expect(draw(live())).toMatch(/aria-busy="true"[\s\S]*Live content from Sheets\. Loading…/);
@@ -267,8 +273,13 @@ it('waits a limited time for live content, and the member can cancel or go on wi
     result = await begin(1000);
     expect(ed.dialog).toMatchObject({ kind: 'contentWait', data: { what: 'print', all: 2, rest: 1, late: false } });
     ed.dialog = null;
+    // The next print begins at once, and the first one stays canceled.
+    const next = liveContentReady('print');
     await vi.advanceTimersByTimeAsync(200);
     expect(result.value).toBe(false);
+    arrive(answer());
+    await vi.advanceTimersByTimeAsync(200);
+    expect(await next).toBe(true);
     // It arrives while the dialog is open.
     result = await begin(1000);
     arrive(answer());
@@ -310,5 +321,9 @@ it('finds a size at which a table can be read', () => {
   expect(large.font).toBeGreaterThan(small.font);
   expect([small, large].map((fit) => [fit.whole, Math.round(fit.columns.reduce((a, b) => a + b, 0))])).toEqual([[true, 300], [true, 600]]);
   expect(fitTable({ columns: 1, rows: Array.from({ length: 100 }, () => [{ text: 'x' }]) }, 300, 100)).toMatchObject({ font: 6, whole: false });
-  expect(newSize({ table: table() }, { w: 960, h: 540 })!.w).toBeLessThan(864);
+  const slide = { w: 960, h: 540 };
+  expect(newSize({ table: table() }, slide, '')!.w).toBeLessThan(200);
+  // The line with the source and the time has its place in a new element.
+  expect(newSize({ table: table() }, slide, 'x'.repeat(50))!.w).toBe(300);
+  expect(newSize({ table: table() }, slide, 'x'.repeat(300))!.w).toBe(420);
 });

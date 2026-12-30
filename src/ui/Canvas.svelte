@@ -766,8 +766,9 @@
       </div>
     </div>
   </div>
-  {#if single}
-    <div class="geo-readout" aria-live="polite">
+  <!-- Always there, because many screen readers miss the text of a region that is new. -->
+  <div class="geo-readout" class:empty={!single} aria-live="polite">
+    {#if single}
       {#if single.type === 'line'}
         {@const ends = lineEnds(single)}
         {R(Math.hypot(ends[1].x - ends[0].x, ends[1].y - ends[0].y))} px
@@ -775,8 +776,8 @@
         {#if single.type === 'content'}<span class="sr">{contentName(single, single.table ? 'table' : single.picture ? 'picture' : undefined, single.title)}</span>{/if}
         X {R(single.x)} · Y {R(single.y)} · {R(single.w)} × {R(single.h)}{single.rotation ? ` · ${R(single.rotation)}°` : ''}
       {/if}
-    </div>
-  {/if}
+    {/if}
+  </div>
 </div>
 
 <style>
@@ -983,5 +984,10 @@
     padding: 2px var(--sp-2);
     pointer-events: none;
     z-index: 5;
+  }
+  .geo-readout.empty {
+    padding: 0;
+    border: 0;
+    background: none;
   }
 </style>
