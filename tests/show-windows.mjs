@@ -934,6 +934,44 @@ const cases = {
     }
     if (wrong.length) throw new Error(wrong.length + ' edits | ' + wrong.join(' | '));
   },
+  async 'S28 looking at an object stores nothing, and a table row keeps its height'() {
+    const service = await presentation();
+    const {text} = shape('tall', 'Hello');
+    const row = (h, content) => ({h, cells:[{text:{...text, paragraphs:[{runs:[{text:content}]}]}, fill:null}]});
+    const table = {id:'table', type:'table', x:100, y:100, w:300, h:190, rotation:0, opacity:1, colWidths:[300], borderColor:'#000000', borderWidth:1, rows:[row(110, 'Tall'), row(80, 'Set')]};
+    const fitted = {...shape('fitted', ''), x:500, h:90, text:{...text, autofit:'resize'}};
+    const shrunk = {...shape('shrunk', ''), x:500, y:300, text:{...text, autofit:'shrink', fitScale:0.5}};
+    const elements = [table, fitted, shrunk];
+    service.set({'slide:one':{...service.value('slide:one'), elements}});
+    const context = await member(service);
+    const page = await context.newPage();
+    await page.goto(address(service.id));
+    const stage = page.getByTestId('slide-host');
+    for (const id of ['table', 'fitted', 'shrunk']) {
+      const place = stage.locator('[data-eid=' + id + ']' + (id === 'table' ? ' td' : '')).first();
+      await place.click();
+      await page.waitForTimeout(600);
+      await place.dblclick();
+      await page.locator('.fp-editing').waitFor();
+      await page.keyboard.press('ArrowRight');
+      await page.keyboard.press('Escape');
+      await page.keyboard.press('Escape');
+    }
+    await page.waitForTimeout(3000);
+    assert.deepEqual(service.writes, []);
+    assert.deepEqual(service.value('slide:one').elements, elements);
+    // Text that fits leaves the heights, and longer text makes only its own row higher.
+    const heights = () => service.value('slide:one').elements[0].rows.map(({h}) => h);
+    const words = () => service.value('slide:one').elements[0].rows[0].cells[0].text.paragraphs;
+    await stage.locator('[data-eid=table] td').first().dblclick();
+    await page.locator('.fp-editing').waitFor();
+    await page.keyboard.press('Control+End');
+    await page.keyboard.type('!');
+    await eventually(() => assert.equal(words()[0].runs[0].text, 'Tall!'), 'the text', limit);
+    assert.deepEqual(heights(), [110, 80]);
+    for (let line = 0; line < 6; line++) await page.keyboard.press('Enter');
+    await eventually(() => { assert.equal(words().length, 7); assert.ok(heights()[0] > 130, 'row ' + heights()); assert.equal(heights()[1], 80); }, 'the higher row', limit);
+  },
   async 'S27 a new text box and a caret take text and formatting'() {
     const service = await presentation();
     service.set({'slide:one':{...service.value('slide:one'), elements:[]}});

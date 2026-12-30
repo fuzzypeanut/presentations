@@ -325,12 +325,16 @@ class EditorState {
     this.selection = [id];
     this.textRange = null;
     this.editing = { id, cell, selectAll };
+    this.bodyBefore = this.editingBody;
   }
 
   onTextReady = (root: HTMLElement) => {
     this.textRoot = root;
     this.updateTextRange();
   };
+
+  /** The text when its editing began. Without a change nothing is fitted or stored. */
+  private bodyBefore: TextBody | null = null;
 
   /** Called on every input event inside the contenteditable. */
   onTextInput = (paragraphs: Paragraph[]) => {
@@ -373,8 +377,9 @@ class EditorState {
       for (const ri of rows) {
         const row = el.rows[ri];
         const need = Math.max(24, ...row.cells.map((c, ci) => Math.ceil(measureTextHeight(c.text, this.doc.theme, (el.colWidths[ci] / tw) * el.w))));
-        if (need > row.h + 0.5 || (need < row.h - 0.5 && row.h > 24)) {
-          heights[ri] = Math.max(need, 24);
+        // Never lower: the height may be set, by a member or in an imported file.
+        if (need > row.h + 0.5) {
+          heights[ri] = need;
           changed = true;
         }
       }
@@ -409,11 +414,12 @@ class EditorState {
   endEdit(refit = true) {
     const ed = this.editing;
     if (!ed) return;
+    const changed = this.editingBody !== this.bodyBefore;
     this.editing = null;
     this.textRoot = null;
     this.textRange = null;
     this.history.seal();
-    if (refit) {
+    if (refit && changed) {
       queueMicrotask(() => {
         this.refit(ed.id);
         this.autoSize(ed.id, ed.cell ?? null);

@@ -374,8 +374,9 @@
     if (!o) return;
     if (o.kind === 'draw') finishDraw(o, toSlide(e), e);
     if (o.kind === 'guide') finishGuide(o, toSlide(e));
-    if (o.kind === 'resize' || o.kind === 'move') {
-      for (const id of o.kind === 'move' ? o.ids : [...o.orig.keys()]) {
+    if (o.kind === 'resize') {
+      for (const [id, before] of o.orig) {
+        if (elements.find((x) => x.id === id) === before) continue; // only a click
         ed.autoSize(id, null, o.key);
         ed.refit(id, o.key);
       }
