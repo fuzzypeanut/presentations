@@ -50,7 +50,7 @@ localhost, so the slideshow does not start in a standalone editor served over pl
   - Animation steps.
   - Presenter view: notes, next preview, and timer pause and reset.
   - Transition and animation previews.
-- **`tests/show-windows.mjs`**: the presenter and audience windows of the native build in one browser, with the workspace and the service simulated: staying in step, reloads, an unavailable service, lost access, a stored presentation that cannot be read, changes by members, and the messages between the windows. It also checks that an import shows its report in the new presentation, and that pictures are shown and exported, and damaged ones have a placeholder, in Chromium and Firefox. Like `tests/settings-browser.mjs`, it uses the content security policy that the platform's Gateway sends. The command is in `.github/workflows/ci.yml`.
+- **`tests/show-windows.mjs`**: the presenter and audience windows of the native build in one browser, with the workspace and the service simulated: staying in step, reloads, an unavailable service, lost access, a stored presentation that cannot be read, changes by members, and the messages between the windows. It also checks that an import shows its report in the new presentation, that pictures are shown and exported, that text has its formatting, and that text which replaces all text keeps it. Like `tests/settings-browser.mjs`, it runs in Chromium and Firefox with the content security policy that the platform's Gateway sends. The command is in `.github/workflows/ci.yml`.
 - **`e2e/perf.spec.ts`**: performance with the 300-slide deck (see PERFORMANCE.md).
 - **`e2e/smoke.spec.ts`**: the editor loads; it stays usable at 768 px and 390 px widths with no horizontal overflow.
 

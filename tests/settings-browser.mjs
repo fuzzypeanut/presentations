@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
-import {chromium} from 'playwright-core';
+import {chromium, firefox} from 'playwright-core';
 
 // Exercise the real native bundle in independent contexts, with settings transport simulated.
 const legacy = ["fp-ui-prefs", "{\"appTheme\":\"dark\"}"], choice = "dark";
@@ -8,7 +8,8 @@ const key = 'org.fuzzypeanut.presentations.theme';
 const snapshot = {revision:0, values:{}}, writes = [];
 // The Shell's own policy, from the platform.
 const policy = /SHELL_CSP: &str =\s*"([^"]+)"/.exec(await readFile('/gateway/browser.rs', 'utf8'))[1];
-const browser = await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM, args:['--no-sandbox']});
+const browser = process.env.FP_TEST_BROWSER === 'firefox' ? await firefox.launch()
+  : await chromium.launch({executablePath:process.env.PLAYWRIGHT_CHROMIUM, args:['--no-sandbox']});
 async function open() {
   const context = await browser.newContext();
   const page = await context.newPage();
@@ -195,9 +196,12 @@ async function printing() {
       return [x, y, width, height].map(Math.round);
     })), [[0, 0, 960, 540], [0, 540, 960, 540]]);
     await page.emulateMedia({media:null});
-    const pdf = (await page.pdf({preferCSSPageSize:true})).toString('latin1');
-    const pages = [...pdf.matchAll(/\/MediaBox\s*\[([^\]]+)\]/g)].map(match => match[1].trim().split(/\s+/).map(value => Math.round(Number(value))));
-    assert.deepEqual(pages, Array(2).fill([0, 0, width, height]));
+    // Playwright prints only in Chromium.
+    if (browser.browserType() === chromium) {
+      const pdf = (await page.pdf({preferCSSPageSize:true})).toString('latin1');
+      const pages = [...pdf.matchAll(/\/MediaBox\s*\[([^\]]+)\]/g)].map(match => match[1].trim().split(/\s+/).map(value => Math.round(Number(value))));
+      assert.deepEqual(pages, Array(2).fill([0, 0, width, height]));
+    } else await page.evaluate(() => window.dispatchEvent(new Event('afterprint')));
     // The print view is gone when printing ends.
     await page.locator('.print-root').waitFor({state:'detached'});
     assert.equal(await sheets(), before);
