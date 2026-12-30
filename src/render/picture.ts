@@ -19,7 +19,7 @@ let busy = false;
 async function decode(data: string): Promise<ImageBitmap | null> {
   try {
     if (!isEmbeddedRaster(data)) return null;
-    const bytes = dataUrlToBytes(data);
+    const bytes = await dataUrlToBytes(data);
     const size = imageDims(bytes);
     if (size && size.w * size.h > MAX_PIXELS) return null;
     return await createImageBitmap(new Blob([bytes as BlobPart], { type: data.slice(5, data.indexOf(';')) }));

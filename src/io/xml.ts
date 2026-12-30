@@ -92,22 +92,52 @@ export function textOf(el: Element | null | undefined): string {
   return el?.textContent ?? '';
 }
 
-export function bytesToBase64(bytes: Uint8Array): string {
-  let s = '';
-  const chunk = 0x8000;
-  for (let i = 0; i < bytes.length; i += chunk) s += String.fromCharCode(...bytes.subarray(i, i + chunk));
-  return btoa(s);
+/**
+ * Lets the page answer in between. The Shell reloads a page that stands still for longer than about two seconds. A timer
+ * would wait a second in a hidden tab.
+ */
+export function pause(): Promise<void> {
+  return new Promise((resolve) => {
+    const { port1, port2 } = new MessageChannel();
+    port1.onmessage = () => { port1.close(); resolve(); };
+    port2.postMessage(null);
+  });
 }
 
-export function dataUrlToBytes(url: string): Uint8Array {
+const step = 0x100000;
+
+/** A string with one character for each byte. */
+export async function bytesToBinary(bytes: Uint8Array): Promise<string> {
+  let s = '';
+  const chunk = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunk) {
+    if (i && i % step === 0) await pause();
+    s += String.fromCharCode(...bytes.subarray(i, i + chunk));
+  }
+  return s;
+}
+
+export async function binaryToBytes(text: string): Promise<Uint8Array> {
+  const out = new Uint8Array(text.length);
+  for (let start = 0; start < text.length; start += step) {
+    if (start) await pause();
+    const end = Math.min(start + step, text.length);
+    for (let i = start; i < end; i++) out[i] = text.charCodeAt(i);
+  }
+  return out;
+}
+
+export async function bytesToBase64(bytes: Uint8Array): Promise<string> {
+  return btoa(await bytesToBinary(bytes));
+}
+
+export async function dataUrlToBytes(url: string): Promise<Uint8Array> {
   const comma = url.indexOf(',');
   const meta = url.slice(0, comma);
   const payload = url.slice(comma + 1);
   if (meta.includes(';base64')) {
-    const bin = atob(payload);
-    const out = new Uint8Array(bin.length);
-    for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
-    return out;
+    await pause(); // An export asks for all pictures at once.
+    return binaryToBytes(atob(payload));
   }
   return new TextEncoder().encode(decodeURIComponent(payload));
 }
