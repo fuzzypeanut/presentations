@@ -200,10 +200,10 @@
   max-height: 100%;
   overflow: hidden;
   display: flex;
-  align-items: flex-end;
   gap: 4px;
 }
 .fp-content-note.line span {
+  align-self: flex-end;
   flex: 1 1 0;
   min-width: 0;
   overflow: hidden;
