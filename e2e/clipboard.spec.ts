@@ -130,6 +130,24 @@ test.describe('pasted tables', () => {
     await expect(app.getByText('at most 200 rows and 50 columns. It is pasted as text.').first()).toBeVisible();
   });
 
+  test('what LibreOffice puts on the clipboard', async ({ app }) => {
+    // Taken from the clipboard of LibreOffice 26.8.
+    const sample = (name: string) => readFileSync(join(process.cwd(), 'e2e/samples', name), 'utf8');
+    await paste(app, sample('libreoffice-calc.html'), 'Budget 2027\t\nRent\t1200\nFood\t300', true);
+    await paste(app, sample('libreoffice-writer.html'), 'Name\tSum');
+    const [calc, writer, ...rest] = await elements(app);
+    expect(rest).toEqual([]);
+    expect([calc.type, writer.type]).toEqual(['table', 'table']);
+    expect(calc.colWidths[0]).toBe(calc.colWidths[1]);
+    expect(calc.w).toBeCloseTo(238, 0);
+    expect(calc.rows[0][0]).toMatchObject({ text: 'Budget 2027', style: { bold: true, color: '#ffffff' }, align: 'center', fill: '#1a73e8' });
+    expect(calc.rows[2][0]).toMatchObject({ text: 'Food', style: { italic: true, underline: true, strike: true }, align: 'left' });
+    expect(calc.rows[2][1]).toMatchObject({ text: '300', style: { size: 13.5 }, align: 'right', fill: '#b7e1cd' });
+    expect(writer.rows.map((r: any) => r.map((c: any) => [c.text, c.align, c.vAlign, c.fill]))).toEqual([
+      [['Name', 'center', 'top', '#ffeeaa'], ['Sum', 'right', 'top', '#ffeeaa']], [['Tea', undefined, 'top', null], ['2.50', 'right', 'top', null]],
+      [['Milk', undefined, 'top', null], ['1.20', 'right', 'top', null]]]);
+  });
+
   test('the cells of the largest table are measured together', async ({ app }) => {
     const row = '<tr>' + '<td style="font-weight:bold">value</td>'.repeat(50) + '</tr>';
     const client = await app.context().newCDPSession(app);

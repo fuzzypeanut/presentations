@@ -56,7 +56,7 @@ class Styles {
           if (!(rule instanceof CSSStyleRule)) continue;
           for (const selector of rule.selectorText.split(',')) {
             const name = selector.trim().toLowerCase();
-            if (name && /^(?:[a-z][a-z0-9]*)?(?:\.[\w-]+)?$/.test(name)) this.rules.set(name, (this.rules.get(name) ?? '') + ';' + rule.style.cssText);
+            if (name && /^(?:(?:[a-z][a-z0-9]*)?(?:\.[\w-]+)?|t[dh] p)$/.test(name)) this.rules.set(name, (this.rules.get(name) ?? '') + ';' + rule.style.cssText);
           }
         }
       } catch {
@@ -84,6 +84,8 @@ class Styles {
     if (this.rules.size) {
       const tag = el.tagName.toLowerCase();
       const classes = [...el.classList].slice(0, 10).map((name) => '.' + name.toLowerCase());
+      // LibreOffice Writer has rules for the paragraphs of cells. What a paragraph itself says comes after them.
+      if (tag === 'p' && el.parentElement) css.unshift(this.rules.get(el.parentElement.tagName.toLowerCase() + ' p') ?? '');
       for (const name of [tag, ...classes, ...classes.map((c) => tag + c)]) css.push(this.rules.get(name) ?? '');
     }
     css.push(el.getAttribute('style') ?? '');
@@ -212,6 +214,7 @@ function readTable(table: HTMLTableElement, styles: Styles, keepSpaces: boolean)
   for (const [r, row] of source.entries()) {
     const rowCss = styles.of(row);
     const rowFill = styles.color(rowCss.backgroundColor) ?? tableFill;
+    const rowVertical = rowCss.verticalAlign;
     const rowStyle = runStyle(row, rowCss, styles, {}, true);
     let c = 0;
     for (const td of row.cells) {
@@ -223,7 +226,7 @@ function readTable(table: HTMLTableElement, styles: Styles, keepSpaces: boolean)
       const across = span('colspan');
       if (c + across > MAX_COLUMNS) return 'too-large';
       const align = alignment(css.textAlign);
-      const vertical = css.verticalAlign;
+      const vertical = css.verticalAlign || rowVertical;
       if (across === 1) cellWidths[c] ??= pixels(td.getAttribute('width'), css.width);
       const fill = styles.color(css.backgroundColor) ?? rowFill;
       const text = paragraphs(td, runStyle(td, css, styles, rowStyle, true), align ? { align } : {}, styles, keepSpaces);
@@ -245,7 +248,8 @@ function readTable(table: HTMLTableElement, styles: Styles, keepSpaces: boolean)
   }
   const columns = grid.reduce((most, cells) => Math.max(most, cells.length), 0);
   const cols: (number | null)[] = [];
-  for (const col of table.querySelectorAll('col')) {
+  // A group without columns of its own stands for as many as it spans, as LibreOffice Calc writes it.
+  for (const col of table.querySelectorAll('col, colgroup:not(:has(col))')) {
     if (cols.length >= columns) break;
     if (hidden(col)) continue;
     const width = pixels(col.getAttribute('width'), styles.of(col).width);
