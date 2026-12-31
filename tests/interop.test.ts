@@ -12,7 +12,7 @@ import { importOdp } from '../src/io/odp/import';
 import { createImage, createPresentation } from '../src/model/defaults';
 import { arrangementDeck, businessDeck, chartsDeck, imageDeck, mastersDeck } from '../src/samples';
 import { plainText } from '../src/model/text';
-import type { Presentation, ShapeElement, SlideElement } from '../src/model/types';
+import type { Presentation, ShapeElement, SlideElement, TableElement } from '../src/model/types';
 import { DOMParser } from '@xmldom/xmldom';
 
 const texts = (els: SlideElement[]) =>
@@ -163,6 +163,103 @@ describe('ODP round trip', () => {
       compareDocs(doc, back.doc, { charts: true });
     });
   }
+});
+
+it('takes the opacity of an ODP shape from the shape, not from the text style that LibreOffice writes', async () => {
+  const urn = 'urn:oasis:names:tc:opendocument:xmlns:';
+  const namespaces = `xmlns:office="${urn}office:1.0" xmlns:style="${urn}style:1.0" xmlns:draw="${urn}drawing:1.0" xmlns:svg="${urn}svg-compatible:1.0"
+    xmlns:fo="${urn}xsl-fo-compatible:1.0" xmlns:text="${urn}text:1.0" xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0"`;
+  const box = (style: string) => `<draw:frame ${style} svg:x="1cm" svg:y="1cm" svg:width="5cm" svg:height="1cm"><draw:text-box><text:p>${style}</text:p></draw:text-box></draw:frame>`;
+  const zip = new JSZip();
+  // The styles as LibreOffice 26.8 writes them: "0%" stands for the automatic colour of the text.
+  zip.file('styles.xml', `<office:document-styles ${namespaces}><office:styles>
+    <style:default-style style:family="graphic"><style:text-properties style:use-window-font-color="true" loext:opacity="0%"/></style:default-style>
+    <style:style style:name="standard" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#729fcf"/><style:text-properties
+      style:use-window-font-color="true" loext:opacity="0%" fo:font-size="18pt"/></style:style></office:styles></office:document-styles>`);
+  zip.file('content.xml', `<office:document-content ${namespaces}><office:automatic-styles>
+    <style:style style:name="gr1" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties loext:decorative="false"/></style:style>
+    <style:style style:name="gr2" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:opacity="50%"/><style:text-properties
+      fo:color="#00aa00" loext:opacity="100%"/></style:style></office:automatic-styles><office:body><office:presentation><draw:page draw:name="One">
+    ${box('')}${box('draw:style-name="gr1"')}${box('draw:style-name="gr2"')}<draw:custom-shape draw:style-name="gr1" svg:width="5cm" svg:height="1cm"><text:p>shape</text:p></draw:custom-shape>
+    <draw:custom-shape draw:style-name="gr2" svg:width="5cm" svg:height="1cm"><text:p>shape</text:p></draw:custom-shape>
+    </draw:page></office:presentation></office:body></office:document-content>`);
+  const { doc } = await importOdp(await zip.generateAsync({ type: 'uint8array' }));
+  expect(doc.slides[0].elements.map((element) => element.opacity)).toEqual([1, 1, 0.5, 1, 0.5]);
+});
+
+it('reads titles, colours and master fields of an ODP file as LibreOffice shows them', async () => {
+  const urn = 'urn:oasis:names:tc:opendocument:xmlns:';
+  const namespaces = `xmlns:office="${urn}office:1.0" xmlns:style="${urn}style:1.0" xmlns:draw="${urn}drawing:1.0" xmlns:svg="${urn}svg-compatible:1.0"
+    xmlns:fo="${urn}xsl-fo-compatible:1.0" xmlns:text="${urn}text:1.0" xmlns:presentation="${urn}presentation:1.0" xmlns:table="${urn}table:1.0"`;
+  const size = 'svg:x="1cm" svg:y="1cm" svg:width="5cm" svg:height="1cm"';
+  const shape = (style: string, name: string) => `<draw:custom-shape ${style} ${size}><text:p>${name}</text:p></draw:custom-shape>`;
+  const box = (style: string, content: string) => `<draw:frame ${style} ${size}><draw:text-box><text:p>${content}</text:p></draw:text-box></draw:frame>`;
+  const zip = new JSZip();
+  zip.file('styles.xml', `<office:document-styles ${namespaces}><office:styles>
+    <style:default-style style:family="graphic"><style:graphic-properties fo:wrap-option="no-wrap"/><style:paragraph-properties fo:text-align="start"/>
+      <style:text-properties style:use-window-font-color="true" fo:font-size="24pt"/></style:default-style>
+    <style:style style:name="standard" style:family="graphic"><style:graphic-properties draw:fill="solid" draw:fill-color="#18a303"/><style:text-properties
+      style:use-window-font-color="true" fo:font-size="18pt"/></style:style>
+    <style:style style:name="black" style:family="table-cell"><style:graphic-properties draw:fill="solid" draw:fill-color="#000000"/></style:style>
+    <style:style style:name="blue" style:family="table-cell"><style:graphic-properties draw:fill="solid" draw:fill-color="#729fcf"/></style:style>
+    <style:style style:name="Default-title" style:family="presentation"><style:graphic-properties draw:fill="none"/><style:paragraph-properties fo:text-align="center"/>
+      <style:text-properties fo:color="#ffffff" fo:font-size="44pt"/></style:style></office:styles>
+    <office:master-styles><style:master-page style:name="Default">${box('presentation:class="page-number"', '<text:page-number>&lt;number&gt;</text:page-number>')}
+      ${box('', '<text:page-number>&lt;number&gt;</text:page-number>')}${box('', 'Page <text:page-number>1</text:page-number>')}${box('', 'Company')}
+      ${box('presentation:class="footer"', '<presentation:footer/>')}${box('presentation:class="footer"', 'Company confidential')}</style:master-page></office:master-styles></office:document-styles>`);
+  zip.file('content.xml', `<office:document-content ${namespaces}><office:automatic-styles>
+    <style:style style:name="pr1" style:family="presentation" style:parent-style-name="Default-title"/>
+    <style:style style:name="wide" style:family="graphic"><style:graphic-properties draw:auto-grow-width="true"/></style:style>
+    <style:style style:name="light" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:fill-color="#ffff00"/></style:style>
+    <style:style style:name="clear" style:family="graphic" style:parent-style-name="standard"><style:graphic-properties draw:opacity="0%"/></style:style>
+    <style:style style:name="P1" style:family="paragraph"><style:text-properties fo:color="#ff0000"/></style:style>
+    </office:automatic-styles><office:body><office:presentation><draw:page draw:master-page-name="Default">
+    ${box('presentation:style-name="pr1" presentation:class="title"', 'title')}${box('draw:style-name="wide"', 'wide')}
+    ${shape('draw:style-name="light" draw:text-style-name="P1"', 'red')}${shape('draw:style-name="light"', 'light')}
+    ${shape('draw:style-name="standard"', 'dark')}${shape('draw:style-name="clear"', 'clear')}
+    <draw:frame ${size}><table:table><table:table-column/>${['standard', 'black', 'blue'].map((style) =>
+    `<table:table-row table:default-cell-style-name="${style}"><table:table-cell><text:p>${style}</text:p></table:table-cell></table:table-row>`).join('')}</table:table></draw:frame>
+    </draw:page></office:presentation></office:body></office:document-content>`);
+  const { doc } = await importOdp(await zip.generateAsync({ type: 'uint8array' }));
+  const shapes = doc.slides[0].elements.filter((e) => e.type === 'shape') as ShapeElement[];
+  const table = doc.slides[0].elements.find((e) => e.type === 'table')!;
+  expect((table as TableElement).rows.map(({ cells: [{ text, fill }] }) => [plainText(text), fill, text.paragraphs[0].runs[0].color])).toEqual([
+    ['standard', '#18a303', '#ffffff'], ['black', '#000000', '#ffffff'], ['blue', '#729fcf', '#000000'],
+  ]);
+  expect(shapes.map(({ text, fill, opacity }) => [plainText(text), text.paragraphs[0].runs[0].size, text.paragraphs[0].runs[0].color, text.paragraphs[0].align, text.wrap, fill, opacity])).toEqual([
+    ['title', 44, '#ffffff', 'center', true, null, 1],
+    ['wide', 24, '#000000', undefined, false, null, 1],
+    ['red', 18, '#ff0000', 'center', false, '#ffff00', 1],
+    ['light', 18, '#000000', 'center', false, '#ffff00', 1],
+    ['dark', 18, '#ffffff', 'center', false, '#18a303', 1],
+    ['clear', 18, '#000000', 'center', false, null, 1],
+  ]);
+  expect(texts(doc.layouts[0].elements)).toEqual(['Page 1', 'Company', 'Company confidential']);
+});
+
+it('keeps the line break setting of a text box in an ODP file', async () => {
+  const doc = businessDeck();
+  const boxes = (from: Presentation) => (from.slides[0].elements.filter((e) => e.type === 'shape' && e.textBox) as ShapeElement[]).map((e) => e.text.wrap);
+  (doc.slides[0].elements.find((e) => e.type === 'shape' && e.textBox) as ShapeElement).text.wrap = false;
+  expect(boxes(doc)).toContain(false);
+  expect(boxes((await importOdp((await exportOdp(doc)).data)).doc)).toEqual(boxes(doc));
+});
+
+it('reads lines, centred text and master fields of a PPTX file as LibreOffice writes them', async () => {
+  const zip = await JSZip.loadAsync((await exportPptx(businessDeck())).data);
+  const sp = (id: number, geometry: string, body: string, field = '') => `<p:sp><p:nvSpPr><p:cNvPr id="${id}" name="added"/><p:cNvSpPr/><p:nvPr>${field}</p:nvPr></p:nvSpPr>
+    <p:spPr><a:xfrm><a:off x="0" y="0"/><a:ext cx="914400" cy="457200"/></a:xfrm><a:prstGeom prst="${geometry}"><a:avLst/></a:prstGeom></p:spPr>${body}</p:sp>`;
+  const text = (value: string) => `<p:txBody><a:bodyPr anchor="ctr" anchorCtr="1"/><a:lstStyle/><a:p><a:r><a:t>${value}</a:t></a:r></a:p></p:txBody>`;
+  const add = async (path: string, xml: string) => zip.file(path, (await zip.file(path)!.async('string')).replace('</p:spTree>', () => `${xml}</p:spTree>`));
+  await add('ppt/slides/slide1.xml', sp(900, 'line', '') + sp(901, 'rect', text('centred')) + sp(902, 'rect', text('7'), '<p:ph type="sldNum" idx="12"/>'));
+  await add('ppt/slideMasters/slideMaster1.xml', sp(900, 'rect', text('&lt;date/time&gt;'), '<p:ph type="dt" idx="10"/>'));
+  await add('ppt/slideLayouts/slideLayout1.xml', sp(900, 'rect', text('&lt;footer&gt;'), '<p:ph type="ftr" idx="11"/>'));
+  const { doc, issues } = await importPptx(await zip.generateAsync({ type: 'uint8array' }));
+  const added = doc.slides[0].elements.filter((e) => e.name === 'added');
+  expect(added.map((e) => e.type)).toEqual(['line', 'shape', 'shape']);
+  expect((added[1] as ShapeElement).text.paragraphs[0].align).toBe('center');
+  expect(texts([...doc.masters, ...doc.layouts].flatMap((page) => page.elements)).filter((value) => value.startsWith('<'))).toEqual([]);
+  expect(issues.filter((issue) => issue.feature === 'Shape geometry')).toEqual([]);
 });
 
 it('keeps PPTX layouts attached to their own masters', async () => {
