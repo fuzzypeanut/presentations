@@ -128,9 +128,7 @@ function listMarker(p: Paragraph, index: number, bullets = ['•', '◦', '▪']
   return `${n}.`;
 }
 
-export function drawText(ctx: Ctx2D, body: TextBody, doc: Presentation, opts: RenderOptions, x: number, y: number, w: number, h: number) {
-  const [it, ir, ib, il] = body.insets;
-  const innerW = Math.max(1, w - il - ir);
+function layoutText(ctx: Ctx2D, body: TextBody, doc: Presentation, opts: RenderOptions, innerW: number) {
   const scale = body.fitScale ?? 1;
   const blocks: { p: Paragraph; lines: Line[]; indent: number; marker: string | null; before: number; after: number }[] = [];
   const counters = [0, 0, 0, 0, 0];
@@ -150,7 +148,14 @@ export function drawText(ctx: Ctx2D, body: TextBody, doc: Presentation, opts: Re
     }
     blocks.push({ p, lines: layoutParagraph(ctx, p, body, doc, opts, innerW - indent), indent, marker, before: px((p.spaceBefore ?? 0) * scale), after: px((p.spaceAfter ?? 0) * scale) });
   }
-  const total = blocks.reduce((a, b) => a + b.before + b.after + b.lines.reduce((s, l) => s + l.height, 0), 0);
+  return { blocks, total: blocks.reduce((a, b) => a + b.before + b.after + b.lines.reduce((s, l) => s + l.height, 0), 0) };
+}
+
+export function drawText(ctx: Ctx2D, body: TextBody, doc: Presentation, opts: RenderOptions, x: number, y: number, w: number, h: number) {
+  const [it, ir, ib, il] = body.insets;
+  const innerW = Math.max(1, w - il - ir);
+  const scale = body.fitScale ?? 1;
+  const { blocks, total } = layoutText(ctx, body, doc, opts, innerW);
   const avail = h - it - ib;
   let cy = y + it + (body.vAlign === 'middle' ? (avail - total) / 2 : body.vAlign === 'bottom' ? avail - total : 0);
   ctx.textBaseline = 'alphabetic';
@@ -331,12 +336,16 @@ export function drawElement(ctx: Ctx2D, e: SlideElement, doc: Presentation, opts
     }
     case 'table': {
       const tw = e.colWidths.reduce((a, b) => a + b, 0) || 1;
-      const th = e.rows.reduce((a, r) => a + r.h, 0) || 1;
-      const sy = e.h / th;
+      // As on the screen: a row is never lower than its text, and a table that needs more height grows.
+      const heights = e.rows.map((row) => Math.max(row.h, ...row.cells.map((c, ci) => {
+        const [it, ir, ib, il] = c.text.insets;
+        return it + ib + layoutText(ctx, c.text, doc, opts, Math.max(1, (e.colWidths[ci] / tw) * e.w - il - ir)).total;
+      })));
+      const sy = Math.max(1, e.h / (heights.reduce((a, h) => a + h, 0) || 1));
       let yy = 0;
-      for (const row of e.rows) {
+      for (const [ri, row] of e.rows.entries()) {
         let xx = 0;
-        const rh = row.h * sy;
+        const rh = heights[ri] * sy;
         row.cells.forEach((c, ci) => {
           const cw = (e.colWidths[ci] / tw) * e.w;
           if (c.fill) {
