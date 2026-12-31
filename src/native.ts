@@ -66,7 +66,13 @@ export async function mount(target: HTMLElement, context: Context) {
   document.adoptedStyleSheets = [...document.adoptedStyleSheets, styles];
   const removeFonts = installFonts(document, bundled.fonts);
   let selected = '';
-  const syncTheme = () => { root.dataset.theme = selected || document.documentElement.dataset.theme || 'light'; };
+  // The Shell writes 'system' when the workspace follows the computer. The styles know only light and dark.
+  const systemDark = matchMedia('(prefers-color-scheme: dark)');
+  const syncTheme = () => {
+    const theme = selected || document.documentElement.dataset.theme || 'system';
+    root.dataset.theme = theme === 'system' ? (systemDark.matches ? 'dark' : 'light') : theme;
+  };
+  systemDark.addEventListener('change', syncTheme);
   const observer = new MutationObserver(syncTheme);
   syncTheme();
   observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
@@ -99,6 +105,7 @@ export async function mount(target: HTMLElement, context: Context) {
     if (route) ed.replaceDoc(createPresentation());
     configureAdapters(createLocalAdapters());
     observer.disconnect();
+    systemDark.removeEventListener('change', syncTheme);
     removeFonts();
     document.adoptedStyleSheets = document.adoptedStyleSheets.filter(sheet => sheet !== styles);
     preferences.dispose();
