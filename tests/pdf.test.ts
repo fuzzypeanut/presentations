@@ -2,14 +2,19 @@
 import { expect, it } from 'vitest';
 import { inflateSync } from 'node:zlib';
 import { exportPdf } from '../src/io/pdf';
-import { createPresentation, createTextBox, paragraph } from '../src/model/defaults';
-import type { RunStyle } from '../src/model/types';
+import { createPresentation, createTable, createTextBox, paragraph } from '../src/model/defaults';
+import type { RunStyle, SlideElement } from '../src/model/types';
 
-async function words(text: string, width: number, style: RunStyle) {
-  const doc = createPresentation(), box = createTextBox(100, 100, width, 200);
+function words(text: string, width: number, style: RunStyle) {
+  const box = createTextBox(100, 100, width, 200);
   box.text.paragraphs = [paragraph(text, style)];
   box.text.insets = [0, 0, 0, 0];
-  doc.slides[0].elements = [box];
+  return draw(box);
+}
+
+async function draw(element: SlideElement) {
+  const doc = createPresentation();
+  doc.slides[0].elements = [element];
   const pdf = Buffer.from(await (await exportPdf(doc)).blob.arrayBuffer()).toString('latin1');
   const page = [...pdf.matchAll(/stream\r?\n([\s\S]*?)\r?\nendstream/g)].map((stream) => {
     try { return inflateSync(Buffer.from(stream[1], 'latin1')).toString('latin1'); } catch { return ''; }
@@ -40,4 +45,19 @@ it('wraps text where it no longer fits', async () => {
   const lines = async (width: number) => new Set((await words('Fourteen and letters', width, { size: 18, font: 'Courier New' })).map((word) => word.y)).size;
   expect(await lines(290)).toBe(1);
   expect(await lines(286)).toBe(2);
+});
+
+it('makes a table row as high as its text', async () => {
+  // Two lines do not fit in the 36 pixels of a row. The next row would cover the second line.
+  const lines = async (height: number) => {
+    const table = createTable(100, 100, 3, 1, 200, [['First row with a second line'], ['Second'], ['Third']]);
+    table.h = height;
+    return new Map((await draw(table)).map((word) => [word.text, word.y]));
+  };
+  const grown = await lines(108), high = await lines(400);
+  expect(grown.get('First')! - grown.get('line')!).toBeGreaterThan(10);
+  expect(grown.get('line')! - grown.get('Second')!).toBeGreaterThan(15);
+  expect(grown.get('Second')! - grown.get('Third')!).toBeCloseTo(27, 1);
+  // A higher table still fills its height.
+  expect(high.get('Second')! - high.get('Third')!).toBeGreaterThan(60);
 });
