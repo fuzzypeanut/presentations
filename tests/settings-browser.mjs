@@ -275,6 +275,34 @@ try {
   assert.equal(await read(second), "dark");
   await second.waitForFunction(() => window.settings('/settings/personal').then(saved => saved.revision === 4));
   assert.equal(snapshot.values[key], 'system');
+  // The Shell writes 'system' when the workspace follows the computer. The editor and the library then follow it too.
+  const colours = () => second.locator('.fp-presentations').evaluate(node => {
+    const {color, backgroundColor, colorScheme} = getComputedStyle(node.querySelector('[data-testid=app]') ?? node);
+    return {theme:node.dataset.theme, color, backgroundColor, colorScheme};
+  });
+  const chosen = {};
+  for (const theme of ['light', 'dark']) {
+    await second.evaluate(value => { document.documentElement.dataset.theme = value; }, theme);
+    chosen[theme] = await colours();
+    assert.equal(chosen[theme].theme, theme);
+  }
+  assert.notEqual(chosen.light.color, chosen.dark.color);
+  assert.notEqual(chosen.light.backgroundColor, chosen.dark.backgroundColor);
+  await second.evaluate(() => { document.documentElement.dataset.theme = 'system'; });
+  for (const theme of ['dark', 'light', 'dark']) {
+    await second.emulateMedia({colorScheme:theme});
+    // The browser reports the change with its next frame.
+    await second.locator('.fp-presentations[data-theme=' + theme + ']').waitFor({state:'attached', timeout:5000}).catch(() => {});
+    assert.deepEqual(await colours(), chosen[theme], 'the editor does not follow the computer');
+  }
+  await mount(second);
+  assert.equal(await read(second), 'dark');
+  await second.evaluate(() => { delete document.documentElement.dataset.theme; });
+  assert.equal(await read(second), 'dark');
+  await second.emulateMedia({colorScheme:null});
+  await second.evaluate(() => { document.documentElement.dataset.theme = 'dark'; });
+  await openEditor(second);
+  console.log('PASS the editor and the library follow the computer when the workspace does');
   // Members who may not edit do not get the revision history, also when the role changes while the panel is open.
   const history = second.getByRole('button', {name:'Revision history'});
   await history.click();
