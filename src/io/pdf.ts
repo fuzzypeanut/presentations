@@ -116,10 +116,12 @@ export async function exportPdf(source: Presentation, opts: { includeHidden?: bo
   }
   takePictures(pdf, pictures);
   const images = pictures as Map<string, unknown> as Map<string, HTMLCanvasElement>;
+  const ctx = pdf.context2d as unknown as Ctx2D;
+  // jsPDF itself measures text 4/3 too wide, and with a kerning that it does not write.
+  ctx.measureText = (text) => ({ width: (pdf as any).getStringUnitWidth(text, { doKerning: false }) * pdf.getFontSize() }) as TextMetrics;
   for (const [i, s] of slides.entries()) {
     await pause();
     if (i > 0) pdf.addPage([wPt, hPt], wPt >= hPt ? 'landscape' : 'portrait');
-    const ctx = pdf.context2d as unknown as Ctx2D;
     ctx.save();
     ctx.scale(0.75, 0.75);
     drawSlide(ctx, doc, s, { images, fontFamily: pdfFamily, bulletGlyphs: ['•', 'o', '-'] });
