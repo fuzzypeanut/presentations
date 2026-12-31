@@ -334,8 +334,10 @@ function rowStyle(row: Element, ctx: Ctx): Props {
 /** A box of a master that shows only the date, the header, the footer or the number of the slide. */
 function isField(box: Element, cls: string | null): boolean {
   const kinds = ['date-time', 'header', 'footer', 'page-number'];
-  if (cls && kinds.includes(cls)) return true;
-  const fields = kinds.flatMap((kind) => descendants(box, kind)).map(textOf).join('');
+  const found = kinds.flatMap((kind) => descendants(box, kind));
+  // A member can type an own text into the footer of a master. It belongs to every slide.
+  if (cls && kinds.includes(cls)) return found.length > 0;
+  const fields = found.map(textOf).join('');
   return fields !== '' && fields.replace(/\s/g, '').length === textOf(box).replace(/\s/g, '').length;
 }
 

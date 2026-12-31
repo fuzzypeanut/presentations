@@ -205,7 +205,8 @@ it('reads titles, colours and master fields of an ODP file as LibreOffice shows 
     <style:style style:name="Default-title" style:family="presentation"><style:graphic-properties draw:fill="none"/><style:paragraph-properties fo:text-align="center"/>
       <style:text-properties fo:color="#ffffff" fo:font-size="44pt"/></style:style></office:styles>
     <office:master-styles><style:master-page style:name="Default">${box('presentation:class="page-number"', '<text:page-number>&lt;number&gt;</text:page-number>')}
-      ${box('', '<text:page-number>&lt;number&gt;</text:page-number>')}${box('', 'Page <text:page-number>1</text:page-number>')}${box('', 'Company')}</style:master-page></office:master-styles></office:document-styles>`);
+      ${box('', '<text:page-number>&lt;number&gt;</text:page-number>')}${box('', 'Page <text:page-number>1</text:page-number>')}${box('', 'Company')}
+      ${box('presentation:class="footer"', '<presentation:footer/>')}${box('presentation:class="footer"', 'Company confidential')}</style:master-page></office:master-styles></office:document-styles>`);
   zip.file('content.xml', `<office:document-content ${namespaces}><office:automatic-styles>
     <style:style style:name="pr1" style:family="presentation" style:parent-style-name="Default-title"/>
     <style:style style:name="wide" style:family="graphic"><style:graphic-properties draw:auto-grow-width="true"/></style:style>
@@ -233,7 +234,7 @@ it('reads titles, colours and master fields of an ODP file as LibreOffice shows 
     ['dark', 18, '#ffffff', 'center', false, '#18a303', 1],
     ['clear', 18, '#000000', 'center', false, null, 1],
   ]);
-  expect(texts(doc.layouts[0].elements)).toEqual(['Page 1', 'Company']);
+  expect(texts(doc.layouts[0].elements)).toEqual(['Page 1', 'Company', 'Company confidential']);
 });
 
 it('keeps the line break setting of a text box in an ODP file', async () => {
