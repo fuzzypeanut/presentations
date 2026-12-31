@@ -238,7 +238,8 @@ function parseBody(txBody: Element | null, ctx: Ctx, kind: 'title' | 'body' | 'o
     const ls = lvlStyle(lvl);
     const para: Paragraph = { runs: [] };
     const al = attr(ppr, 'algn');
-    const align = al ? ({ l: 'left', ctr: 'center', r: 'right', just: 'justify', dist: 'justify' } as const)[al as 'l'] : ls.align;
+    const align = al ? ({ l: 'left', ctr: 'center', r: 'right', just: 'justify', dist: 'justify' } as const)[al as 'l']
+      : kind === 'other' && attr(bp, 'anchorCtr') === '1' ? 'center' : ls.align;
     if (align && align !== 'left') para.align = align;
     if (lvl) para.level = lvl;
     let list = ls.list ?? null;
@@ -401,9 +402,10 @@ async function parseTree(tree: Element, ctx: Ctx, gx: GroupXf, groupId: string |
     }
     const name = n.localName;
     if (name === 'nvGrpSpPr' || name === 'grpSpPr' || name === 'extLst') continue;
-    if (name === 'sp') await parseSp(n, ctx, gx, groupId, out);
+    // LibreOffice writes a line as a shape.
+    if (name === 'cxnSp' || (name === 'sp' && isLine(n))) parseCxn(n, ctx, gx, groupId, out, pending);
+    else if (name === 'sp') await parseSp(n, ctx, gx, groupId, out);
     else if (name === 'pic') await parsePic(n, ctx, gx, groupId, out);
-    else if (name === 'cxnSp') parseCxn(n, ctx, gx, groupId, out, pending);
     else if (name === 'graphicFrame') await parseFrame(n, ctx, gx, groupId, out);
     else if (name === 'grpSp') {
       const x = kid(kid(n, 'grpSpPr'), 'xfrm');
@@ -443,6 +445,10 @@ function base(xf: Xf, nv: ReturnType<typeof nvProps>, ctx: Ctx, groupId: string 
   };
 }
 
+function isLine(sp: Element): boolean {
+  return attr(kid(kid(sp, 'spPr'), 'prstGeom'), 'prst') === 'line' && !descendants(kid(sp, 'txBody'), 't').some((t) => textOf(t).length > 0);
+}
+
 async function parseSp(n: Element, ctx: Ctx, gx: GroupXf, groupId: string | null, out: SlideElement[]) {
   const nv = nvProps(n);
   const spPr = kid(n, 'spPr');
@@ -454,7 +460,8 @@ async function parseSp(n: Element, ctx: Ctx, gx: GroupXf, groupId: string | null
   }
   const txBody = kid(n, 'txBody');
   const hasText = descendants(txBody, 't').some((t) => textOf(t).length > 0);
-  if (kind === 'skip' && !hasText) return;
+  // The date, the footer and the number of a master or layout are shown only on a slide that has them itself.
+  if (kind === 'skip' && (ctx.slideNo === undefined || !hasText)) return;
   let xf = parseXfrm(kid(spPr, 'xfrm'));
   if (!xf && src?.xfrm) xf = { x: src.xfrm.x, y: src.xfrm.y, w: src.xfrm.w, h: src.xfrm.h, rot: src.xfrm.rot, flipH: false, flipV: false };
   if (!xf) return;

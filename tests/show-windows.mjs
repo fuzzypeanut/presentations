@@ -113,13 +113,14 @@ async function member(service) {
   });
   return context;
 }
-/** An OpenDocument presentation with one slide, whose picture is not in the file. */
-function lossyFile() {
+/** An OpenDocument presentation with one slide. Without an argument, its picture is not in the file. */
+function lossyFile(styles = '', objects = '<draw:frame svg:x="1cm" svg:y="1cm" svg:width="5cm" svg:height="5cm"><draw:image xlink:href="Pictures/missing.png"/></draw:frame>') {
   const name = Buffer.from('content.xml');
   const urn = 'urn:oasis:names:tc:opendocument:xmlns:';
-  const data = Buffer.from(`<office:document-content xmlns:office="${urn}office:1.0" xmlns:draw="${urn}drawing:1.0"
-    xmlns:svg="${urn}svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink"><office:body><office:presentation><draw:page draw:name="One">
-    <draw:frame svg:x="1cm" svg:y="1cm" svg:width="5cm" svg:height="5cm"><draw:image xlink:href="Pictures/missing.png"/></draw:frame>
+  const data = Buffer.from(`<office:document-content xmlns:office="${urn}office:1.0" xmlns:draw="${urn}drawing:1.0" xmlns:style="${urn}style:1.0" xmlns:text="${urn}text:1.0"
+    xmlns:loext="urn:org:documentfoundation:names:experimental:office:xmlns:loext:1.0" xmlns:svg="${urn}svg-compatible:1.0" xmlns:xlink="http://www.w3.org/1999/xlink">
+    <office:automatic-styles>${styles}</office:automatic-styles><office:body><office:presentation><draw:page draw:name="One">
+    ${objects}
     </draw:page></office:presentation></office:body></office:document-content>`);
   // One stored entry: the fields that the local header and the directory share, then the directory and its end.
   const shared = Buffer.alloc(26);
@@ -1072,6 +1073,30 @@ const cases = {
       assert.ok(longest < 700, format + ': ' + Math.round(longest) + ' ms');
       await page.waitForTimeout(500);
       if (await page.getByRole('dialog').count()) await page.keyboard.press('Escape');
+    }
+  },
+  async 'S32 the text of a LibreOffice presentation is visible after the import'() {
+    const service = await presentation();
+    const before = service.id;
+    const page = await (await member(service)).newPage();
+    await page.addInitScript(() => { window.follows = true; });
+    page.on('filechooser', () => {});
+    await page.goto(address(before));
+    await page.locator('[data-testid=app][data-ready=true]').waitFor();
+    // LibreOffice writes "0%" for text whose colour is automatic. Only draw:opacity is the opacity of a shape.
+    const text = '<style:text-properties style:use-window-font-color="true" loext:opacity="0%"/>';
+    const box = (style, y) => `<draw:frame ${style} svg:x="1cm" svg:y="${y}cm" svg:width="9cm" svg:height="2cm"><draw:text-box><text:p>Text ${y}</text:p></draw:text-box></draw:frame>`;
+    const chooser = page.waitForEvent('filechooser');
+    await page.keyboard.press('Control+o');
+    await (await chooser).setFiles(lossyFile(`<style:default-style style:family="graphic">${text}</style:default-style>
+      <style:style style:name="own" style:family="graphic">${text}</style:style>
+      <style:style style:name="half" style:family="graphic"><style:graphic-properties draw:opacity="50%"/>${text}</style:style>`,
+    box('', 1) + box('draw:style-name="own"', 4) + box('draw:style-name="half"', 7)));
+    await page.waitForURL(url => url.pathname.includes('/presentation/') && !url.pathname.endsWith(before), {timeout:limit});
+    for (const [y, expected] of [[1, 1], [4, 1], [7, 0.5]]) {
+      const shown = page.getByTestId('slide-host').getByText('Text ' + y, {exact:true}).first();
+      await shown.waitFor({timeout:limit});
+      assert.equal(await shown.evaluate(node => { let opacity = 1; for (; node; node = node.parentElement) opacity *= getComputedStyle(node).opacity; return opacity; }), expected, 'Text ' + y);
     }
   },
   async 'S27 a new text box and a caret take text and formatting'() {

@@ -85,11 +85,11 @@ function strokeProps(s: Stroke, ctx: Ctx): string {
   return `${dash} svg:stroke-color="${color(s.color, ctx)}" svg:stroke-width="${cm(s.width)}"`;
 }
 
-function textAreaProps(body: TextBody): string {
+function textAreaProps(body: TextBody, textBox = false): string {
   const [t, r, b, l] = body.insets;
   const va = { top: 'top', middle: 'middle', bottom: 'bottom' }[body.vAlign];
   const fit = body.autofit === 'shrink' ? ' draw:fit-to-size="false" style:shrink-to-fit="true"' : '';
-  return `draw:textarea-vertical-align="${va}" draw:textarea-horizontal-align="justify" fo:padding-top="${cm(t)}" fo:padding-right="${cm(r)}" fo:padding-bottom="${cm(b)}" fo:padding-left="${cm(l)}" draw:auto-grow-height="${body.autofit === 'resize'}" draw:auto-grow-width="false" fo:wrap-option="${body.wrap ? 'wrap' : 'no-wrap'}"${fit}`;
+  return `draw:textarea-vertical-align="${va}" draw:textarea-horizontal-align="justify" fo:padding-top="${cm(t)}" fo:padding-right="${cm(r)}" fo:padding-bottom="${cm(b)}" fo:padding-left="${cm(l)}" draw:auto-grow-height="${body.autofit === 'resize'}" draw:auto-grow-width="${textBox && !body.wrap}" fo:wrap-option="${body.wrap ? 'wrap' : 'no-wrap'}"${fit}`;
 }
 
 function textProps(s: RunStyle, ctx: Ctx, scale = 1): string {
@@ -201,7 +201,7 @@ function placeholderClass(e: SlideElement): string {
 function shapeXml(e: ShapeElement, ctx: Ctx, id: string): string {
   const op = (e.opacity ?? 1) < 1 ? ` draw:opacity="${Math.round(e.opacity * 100)}%"` : '';
   const fill = e.fill ? `draw:fill="solid" draw:fill-color="${color(e.fill, ctx)}"` : 'draw:fill="none"';
-  const gr = ctx.gr.get(`<style:graphic-properties ${fill}${op} ${strokeProps(e.stroke, ctx)} ${textAreaProps(e.text)}/>`);
+  const gr = ctx.gr.get(`<style:graphic-properties ${fill}${op} ${strokeProps(e.stroke, ctx)} ${textAreaProps(e.text, e.textBox)}/>`);
   const text = textXml(e.text, ctx);
   const link = e.link ? `<office:event-listeners><presentation:event-listener script:event-name="dom:click" presentation:action="show" xlink:href="${esc(e.link)}" xlink:type="simple" xmlns:script="urn:oasis:names:tc:opendocument:xmlns:script:1.0"/></office:event-listeners>` : '';
   if (e.textBox && e.shape === 'rect') {
